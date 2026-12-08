@@ -1,0 +1,3 @@
+[submodule "libs/mejiro-core"]
+	path = libs/mejiro-core
+	url = https://github.com/MejiroBlight/mejiro-core.git
