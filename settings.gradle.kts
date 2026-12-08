@@ -12,3 +12,9 @@ pluginManagement {
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
+
+includeBuild("libs/mejiro-core") {
+    dependencySubstitution {
+        substitute(module("mejiroblight:mejiro_core")).using(project(":"))
+    }
+}

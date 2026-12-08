@@ -22,6 +22,7 @@ val mod_name: String by project
 val mod_license: String by project
 val parchment_mappings_version: String by project
 val parchment_minecraft_version: String by project
+val mejiro_core_version: String by project
 
 version = mod_version
 group = mod_group_id
@@ -118,6 +119,8 @@ dependencies {
 
     val kff_version: String by project
     implementation("thedarkcolour:kotlinforforge-neoforge:$kff_version")
+
+    implementation("mejiroblight:mejiro_core:$mejiro_core_version")
 }
 
 val kff_version_range: String by project
@@ -132,7 +135,8 @@ tasks.withType<ProcessResources>().configureEach {
         "mod_name"                to mod_name,
         "mod_license"             to mod_license,
         "mod_version"             to mod_version,
-        "kff_version_range"       to kff_version_range
+        "kff_version_range"       to kff_version_range,
+        "mejiro_core_version"     to mejiro_core_version
     )
 
     inputs.properties(replaceProperties)

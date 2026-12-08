@@ -1,4 +1,4 @@
-package com.example.examplemod
+package mejiroblight.runicwell
 
 import com.mojang.logging.LogUtils
 import net.minecraft.core.registries.BuiltInRegistries
@@ -32,8 +32,8 @@ import java.util.function.Consumer
 import java.util.function.Supplier
 
 // The value here should match an entry in the META-INF/neoforge.mods.toml file
-@Mod(ExampleMod.MODID)
-class ExampleMod(modEventBus: IEventBus, modContainer: ModContainer) {
+@Mod(RunicWell.MODID)
+class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
     // The constructor for the mod class is the first code that is run when your mod is loaded.
     // FML will recognize some parameter types like IEventBus or ModContainer and pass them in automatically.
     init {
@@ -48,7 +48,7 @@ class ExampleMod(modEventBus: IEventBus, modContainer: ModContainer) {
         CREATIVE_MODE_TABS.register(modEventBus)
 
         // Register ourselves for server and other game events we are interested in.
-        // Note that this is necessary if and only if we want *this* class (ExampleMod) to respond directly to events.
+        // Note that this is necessary if and only if we want *this* class (RunicWell) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this)
 
@@ -92,36 +92,36 @@ class ExampleMod(modEventBus: IEventBus, modContainer: ModContainer) {
 
     companion object {
         // Define mod id in a common place for everything to reference
-        const val MODID: String = "examplemod"
+        const val MODID: String = "runicwell"
 
         // Directly reference a slf4j logger
         @JvmField
         val LOGGER: Logger = LogUtils.getLogger()
 
-        // Create a Deferred Register to hold Blocks which will all be registered under the "examplemod" namespace
+        // Create a Deferred Register to hold Blocks which will all be registered under the "runicwell" namespace
         @JvmField
         val BLOCKS: DeferredRegister.Blocks = DeferredRegister.createBlocks(MODID)
 
-        // Create a Deferred Register to hold Items which will all be registered under the "examplemod" namespace
+        // Create a Deferred Register to hold Items which will all be registered under the "runicwell" namespace
         @JvmField
         val ITEMS: DeferredRegister.Items = DeferredRegister.createItems(MODID)
 
-        // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "examplemod" namespace
+        // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "runicwell" namespace
         @JvmField
         val CREATIVE_MODE_TABS: DeferredRegister<CreativeModeTab> = DeferredRegister.create<CreativeModeTab>(
             Registries.CREATIVE_MODE_TAB, MODID
         )
 
-        // Creates a new Block with the id "examplemod:example_block", combining the namespace and path
+        // Creates a new Block with the id "runicwell:example_block", combining the namespace and path
         @JvmField
         val EXAMPLE_BLOCK: DeferredBlock<Block?> =
             BLOCKS.registerSimpleBlock("example_block", BlockBehaviour.Properties.of().mapColor(MapColor.STONE))
 
-        // Creates a new BlockItem with the id "examplemod:example_block", combining the namespace and path
+        // Creates a new BlockItem with the id "runicwell:example_block", combining the namespace and path
         @JvmField
         val EXAMPLE_BLOCK_ITEM: DeferredItem<BlockItem?> = ITEMS.registerSimpleBlockItem("example_block", EXAMPLE_BLOCK)
 
-        // Creates a new food item with the id "examplemod:example_id", nutrition 1 and saturation 2
+        // Creates a new food item with the id "runicwell:example_item", nutrition 1 and saturation 2
         @JvmField
         val EXAMPLE_ITEM: DeferredItem<Item> = ITEMS.registerSimpleItem(
             "example_item", Item.Properties().food(
@@ -130,7 +130,7 @@ class ExampleMod(modEventBus: IEventBus, modContainer: ModContainer) {
             )
         )
 
-        // Creates a creative tab with the id "examplemod:example_tab" for the example item, that is placed after the combat tab
+        // Creates a creative tab with the id "runicwell:example_tab" for the example item, that is placed after the combat tab
         val EXAMPLE_TAB: DeferredHolder<CreativeModeTab, CreativeModeTab> =
             CREATIVE_MODE_TABS.register("example_tab", Supplier {
                 CreativeModeTab.builder()

@@ -1,0 +1,13 @@
+{
+  "itemGroup.runicwell": "Runic Well Tab",
+  "block.runicwell.example_block": "Example Block",
+  "item.runicwell.example_item": "Example Item",
+
+  "runicwell.configuration.title": "Runic Well Configs",
+  "runicwell.configuration.section.runicwell.common.toml": "Runic Well Configs",
+  "runicwell.configuration.section.runicwell.common.toml.title": "Runic Well Configs",
+  "runicwell.configuration.items": "Item List",
+  "runicwell.configuration.logDirtBlock": "Log Dirt Block",
+  "runicwell.configuration.magicNumberIntroduction": "Magic Number Text",
+  "runicwell.configuration.magicNumber": "Magic Number"
+}

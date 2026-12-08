@@ -1,4 +1,4 @@
-package com.example.examplemod
+package mejiroblight.runicwell
 
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.ResourceLocation
