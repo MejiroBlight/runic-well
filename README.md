@@ -4,6 +4,9 @@ Minecraft 1.21.1 / NeoForge mod using Kotlin for Forge.
 Mejiro Core is included as the `libs/mejiro-core` submodule and connected through a Gradle composite build.
 After cloning, initialize it with `git submodule update --init --recursive`.
 
+Patchouli is required at runtime; KubeJS is optional. The development runtime
+includes KubeJS and its required Rhino dependency. All three are resolved from Curse Maven.
+
 ## Template
 
 Neoforge MDK 1.21.1 using Kotlin and Kotlin DSL

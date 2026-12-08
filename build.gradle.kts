@@ -42,6 +42,13 @@ repositories {
         name = "Kotlin for Forge"
         setUrl("https://thedarkcolour.github.io/KotlinForForge/")
     }
+    maven {
+        name = "Curse Maven"
+        setUrl("https://cursemaven.com")
+        content {
+            includeGroup("curse.maven")
+        }
+    }
 }
 
 base {
@@ -121,6 +128,11 @@ dependencies {
     implementation("thedarkcolour:kotlinforforge-neoforge:$kff_version")
 
     implementation("mejiroblight:mejiro_core:$mejiro_core_version")
+
+    implementation("curse.maven:patchouli-306770:7730942")
+    compileOnly("curse.maven:kubejs-238086:9396059")
+    localRuntime("curse.maven:kubejs-238086:9396059")
+    localRuntime("curse.maven:rhino-416294:8218748")
 }
 
 val kff_version_range: String by project
