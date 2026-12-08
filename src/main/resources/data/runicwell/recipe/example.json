@@ -1,0 +1,9 @@
+{
+  "type": "runicwell:well",
+  "ingredients": [
+    { "ingredient": { "item": "minecraft:iron_ingot" }, "count": 2 },
+    { "ingredient": { "tag": "minecraft:planks" }, "count": 1 }
+  ],
+  "result": { "id": "minecraft:gold_ingot", "count": 1 },
+  "time": 200
+}

@@ -1,0 +1,48 @@
+{
+    "structure": [
+        [
+            ["_", "B", "_"],
+            ["B", "B", "B"],
+            ["_", "B", "_"]
+        ],
+        [
+            ["_", "B", "_"],
+            ["B", "WA", "B"],
+            ["_", "B", "_"]
+        ],
+        [
+            ["L", "B", "L"],
+            ["B", "", "B"],
+            ["L", "CB", "BR"]
+        ],
+        [
+            ["W", "_", "W"],
+            ["W", "", "W"],
+            ["W", "_", "W"]
+        ],
+        [
+            ["F", "F", "F"],
+            ["_", "C", "_"],
+            ["F", "F", "F"]
+        ],
+        [
+            ["S", "S", "S"],
+            ["S", "P", "S"],
+            ["S", "S", "S"]
+        ]
+    ],
+    "Block": {
+        "_": "any",
+        "": "air",
+        "B": "stone_bricks",
+        "WA": "water",
+        "L": "any log",
+        "W": "stone_wall",
+        "F": "any wood fence",
+        "CB": "chiseled_bricks",
+        "C": "chain",
+        "S": "any wood slab[bottom]",
+        "P": "any wood planks",
+        "BR": "Barrel"
+    }
+}

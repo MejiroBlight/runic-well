@@ -7,6 +7,64 @@ After cloning, initialize it with `git submodule update --init --recursive`.
 Patchouli is required at runtime; KubeJS is optional. The development runtime
 includes KubeJS and its required Rhino dependency. All three are resolved from Curse Maven.
 
+## Runic Well
+
+Build these six layers from bottom to top (`_` is unrestricted, `.` is air):
+
+```text
+_ B _     _ B _     L B L     W _ W     F F F     S S S
+B B B     B WA B    B . B     W . W     _ C _     S P S
+_ B _     _ B _     L CB BR   W _ W     F F F     S S S
+```
+
+`B`: stone bricks; `WA`: water; `L`: any log; `W`: stone brick wall;
+`F`: any wooden fence; `CB`: chiseled stone bricks; `BR`: barrel; `C`: chain;
+`S`: bottom wooden slab; `P`: any wooden planks. The structure can face any
+horizontal direction. Use an item in the `runicwell:activation_items` tag
+(an echo shard by default) on the chiseled stone bricks to activate it. One
+item is consumed outside creative mode. Activation is disabled in the End,
+where a vanilla end gateway would otherwise generate an exit automatically.
+The barrel drops its contents and becomes the Runic Well interface. Select a
+recipe on the left, then place the matching ingredients in the four input slots.
+Processing repeats while ingredients and output space are available. Missing
+ingredients reset progress; a full or incompatible output pauses it. Changing
+recipes drops the input items and resets progress. Breaking a required block
+deactivates the well, dropping its input and output and restoring the gateway
+to water and the special barrel to an empty barrel.
+Run `.\gradlew.bat runGameTestServer` to exercise the structure in a test world.
+
+### KubeJS
+
+The bundled example converts two iron ingots and one plank into one gold ingot
+in 200 ticks. Recipes can also be added, removed, or replaced by KubeJS server
+scripts using the normal `ServerEvents.recipes` event:
+
+```js
+ServerEvents.recipes(event => {
+  event.remove({ id: 'runicwell:example' })
+  event.custom({
+    type: 'runicwell:well',
+    ingredients: [
+      { ingredient: { item: 'minecraft:iron_ingot' }, count: 2 },
+      { ingredient: { tag: 'minecraft:planks' }, count: 1 }
+    ],
+    result: { id: 'minecraft:gold_ingot', count: 1 },
+    time: 200
+  }).id('example:well_recipe')
+})
+
+ServerEvents.tags('item', event => {
+  event.removeAll('runicwell:activation_items')
+  event.add('runicwell:activation_items', 'minecraft:amethyst_shard')
+})
+```
+
+Recipes accept one to four ordered ingredients; each count is 1–64 and `time`
+is a positive number of game ticks. The output must fit in one stack. Ingredient
+tags display a rotating preview of matching items. Use `/reload` after editing
+server scripts; reloaded or removed recipes reset progress and drop affected
+inputs. These formats also work in data packs without KubeJS.
+
 ## Template
 
 Neoforge MDK 1.21.1 using Kotlin and Kotlin DSL

@@ -90,6 +90,13 @@ Runic Well.
     side="BOTH"
 
 [[dependencies.${mod_id}]]
+    modId="mejiro_core"
+    type="required"
+    versionRange="[${mejiro_core_version},)"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.${mod_id}]]
     modId="patchouli"
     type="required"
     versionRange="[0,)"

@@ -9,5 +9,7 @@
   "runicwell.configuration.items": "Item List",
   "runicwell.configuration.logDirtBlock": "Log Dirt Block",
   "runicwell.configuration.magicNumberIntroduction": "Magic Number Text",
-  "runicwell.configuration.magicNumber": "Magic Number"
+  "runicwell.configuration.magicNumber": "Magic Number",
+  "message.runicwell.well_not_in_end": "The Runic Well cannot be activated in the End.",
+  "container.runicwell.well": "Runic Well"
 }

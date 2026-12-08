@@ -27,6 +27,11 @@ val mejiro_core_version: String by project
 version = mod_version
 group = mod_group_id
 
+val gameTest = sourceSets.create("gameTest")
+configurations[gameTest.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+gameTest.compileClasspath += sourceSets.main.get().output
+gameTest.runtimeClasspath += sourceSets.main.get().output
+
 sourceSets.main {
     resources {
         srcDir("src/generated/resources")
@@ -90,7 +95,8 @@ neoForge {
 
         create("gameTestServer") {
             type = "gameTestServer"
-            systemProperty("neoforge.enabledGameTestNamespaces", mod_id)
+            gameDirectory = project.file("build/gametest")
+            systemProperty("neoforge.enabledGameTestNamespaces", "$mod_id,minecraft")
         }
 
         create("data") {
@@ -111,8 +117,10 @@ neoForge {
     mods {
         create(mod_id) {
             sourceSet(sourceSets.main.get())
+            sourceSet(gameTest)
         }
     }
+    addModdingDependenciesTo(gameTest)
 }
 
 val localRuntime by configurations.creating
