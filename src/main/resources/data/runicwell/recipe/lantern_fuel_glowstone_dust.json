@@ -1,0 +1,7 @@
+{
+  "type": "runicwell:lantern_fuel",
+  "ingredient": {
+    "item": "minecraft:glowstone_dust"
+  },
+  "amount": 40
+}

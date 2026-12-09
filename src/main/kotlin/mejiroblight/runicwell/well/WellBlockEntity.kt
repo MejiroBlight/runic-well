@@ -17,11 +17,15 @@ import net.minecraft.world.entity.player.Player
 import net.minecraft.world.inventory.AbstractContainerMenu
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.crafting.RecipeInput
+import net.minecraft.sounds.SoundEvents
+import net.minecraft.sounds.SoundSource
+import net.minecraft.world.WorldlyContainer
+import net.minecraft.core.Direction
 import net.minecraft.world.level.block.entity.BlockEntity
 import net.minecraft.world.level.block.state.BlockState
 
 class WellBlockEntity(pos: BlockPos, state: BlockState) :
-    BlockEntity(RunicWell.WELL_BLOCK_ENTITY.get(), pos, state), MenuProvider {
+    BlockEntity(RunicWell.WELL_BLOCK_ENTITY.get(), pos, state), MenuProvider, WorldlyContainer {
     val inventory = object : SimpleContainer(5) {
         override fun setChanged() {
             super.setChanged()
@@ -109,11 +113,36 @@ class WellBlockEntity(pos: BlockPos, state: BlockState) :
             recipe.inputs.forEachIndexed { index, ingredient -> inventory.removeItem(index, ingredient.count) }
             if (output.isEmpty) inventory.setItem(4, result.copy()) else output.grow(result.count)
             progress = 0
+            server.playSound(null, worldPosition, SoundEvents.BUCKET_FILL,
+                SoundSource.BLOCKS, 1f, 1f)
         } else {
             progress++
         }
         setChanged()
     }
+
+    override fun getContainerSize(): Int = inventory.containerSize
+    override fun isEmpty(): Boolean = inventory.isEmpty
+    override fun getItem(slot: Int): ItemStack = inventory.getItem(slot)
+    override fun removeItem(slot: Int, amount: Int): ItemStack = inventory.removeItem(slot, amount)
+    override fun removeItemNoUpdate(slot: Int): ItemStack = inventory.removeItemNoUpdate(slot)
+    override fun setItem(slot: Int, stack: ItemStack) {
+        inventory.setItem(slot, stack)
+    }
+    override fun stillValid(player: Player): Boolean =
+        level?.getBlockEntity(worldPosition) === this &&
+            player.distanceToSqr(worldPosition.x + 0.5, worldPosition.y + 0.5, worldPosition.z + 0.5) <= 64.0
+    override fun clearContent() = inventory.clearContent()
+    override fun canPlaceItem(slot: Int, stack: ItemStack): Boolean =
+        slot in 0..3 && selectedRecipe()?.inputs?.getOrNull(slot)?.ingredient?.test(stack) == true
+    override fun getSlotsForFace(side: Direction): IntArray = when (side) {
+        Direction.DOWN -> intArrayOf(4)
+        else -> intArrayOf(0, 1, 2, 3)
+    }
+    override fun canPlaceItemThroughFace(slot: Int, stack: ItemStack, direction: Direction?): Boolean =
+        direction != Direction.DOWN && canPlaceItem(slot, stack)
+    override fun canTakeItemThroughFace(slot: Int, stack: ItemStack, direction: Direction): Boolean =
+        direction == Direction.DOWN && slot == 4
 
     override fun saveAdditional(tag: CompoundTag, registries: HolderLookup.Provider) {
         super.saveAdditional(tag, registries)

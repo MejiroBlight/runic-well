@@ -4,14 +4,23 @@ import com.mojang.logging.LogUtils
 import mejiroblight.runicwell.well.RunicWellStructure
 import mejiroblight.runicwell.well.WellBarrelBlock
 import mejiroblight.runicwell.well.WellBlockEntity
+import mejiroblight.runicwell.well.WellGatewayBlock
 import mejiroblight.runicwell.well.WellMenu
 import mejiroblight.runicwell.well.WellRecipe
 import mejiroblight.runicwell.well.SelectWellRecipe
+import mejiroblight.runicwell.shadow.LanternFuelRecipe
+import mejiroblight.runicwell.shadow.ShadowBanishingLanternItem
+import mejiroblight.runicwell.shadow.ShadowFlowing
+import mejiroblight.runicwell.shadow.ShadowFluidType
+import mejiroblight.runicwell.shadow.ShadowLanternMenu
+import mejiroblight.runicwell.shadow.ShadowLiquidBlock
+import mejiroblight.runicwell.shadow.ShadowSource
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import net.minecraft.world.food.FoodProperties
 import net.minecraft.world.item.BlockItem
+import net.minecraft.world.item.BucketItem
 import net.minecraft.world.item.CreativeModeTab
 import net.minecraft.world.item.CreativeModeTab.ItemDisplayParameters
 import net.minecraft.world.item.CreativeModeTabs
@@ -19,12 +28,16 @@ import net.minecraft.world.item.Item
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockBehaviour
+import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.material.MapColor
 import net.minecraft.world.level.material.PushReaction
+import net.minecraft.world.level.material.Fluid
 import net.minecraft.world.level.block.entity.BlockEntityType
 import net.minecraft.world.inventory.MenuType
 import net.minecraft.world.item.crafting.RecipeSerializer
 import net.minecraft.world.item.crafting.RecipeType
+import net.neoforged.neoforge.fluids.FluidType
+import net.neoforged.neoforge.fluids.BaseFlowingFluid
 import net.minecraft.resources.ResourceLocation
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.bus.api.SubscribeEvent
@@ -39,6 +52,7 @@ import net.neoforged.neoforge.registries.DeferredBlock
 import net.neoforged.neoforge.registries.DeferredHolder
 import net.neoforged.neoforge.registries.DeferredItem
 import net.neoforged.neoforge.registries.DeferredRegister
+import net.neoforged.neoforge.registries.NeoForgeRegistries
 import net.neoforged.neoforge.network.IContainerFactory
 import org.slf4j.Logger
 import java.util.function.Consumer
@@ -63,6 +77,8 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         MENUS.register(modEventBus)
         RECIPE_TYPES.register(modEventBus)
         RECIPE_SERIALIZERS.register(modEventBus)
+        FLUID_TYPES.register(modEventBus)
+        FLUIDS.register(modEventBus)
         modEventBus.addListener(SelectWellRecipe::register)
         RunicWellStructure.register()
 
@@ -100,6 +116,10 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         if (event.tabKey === CreativeModeTabs.BUILDING_BLOCKS) {
             event.accept(EXAMPLE_BLOCK_ITEM)
         }
+        if (event.tabKey === CreativeModeTabs.TOOLS_AND_UTILITIES) {
+            event.accept(MELTING_SHADOW_BUCKET)
+            event.accept(SHADOW_BANISHING_LANTERN)
+        }
     }
 
     // You can use SubscribeEvent and let the Event Bus discover methods to call
@@ -124,6 +144,36 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         val WELL_BARREL = BLOCKS.register("well_barrel", Supplier {
             WellBarrelBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.BARREL).pushReaction(PushReaction.BLOCK))
         })
+        val WELL_GATEWAY = BLOCKS.register("well_gateway", Supplier {
+            WellGatewayBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.END_GATEWAY))
+        })
+        val MELTING_SHADOW_BLOCK: DeferredBlock<LiquidBlock?> = BLOCKS.register("melting_shadow", Supplier {
+            ShadowLiquidBlock(MELTING_SHADOW.get(), BlockBehaviour.Properties.of()
+                .mapColor(MapColor.COLOR_BLUE).noCollission().replaceable().strength(100.0f)
+                .pushReaction(PushReaction.DESTROY))
+        })
+
+        private val FLUID_TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.FLUID_TYPES, MODID)
+        private val FLUIDS = DeferredRegister.create(Registries.FLUID, MODID)
+        val MELTING_SHADOW_TYPE = FLUID_TYPES.register("melting_shadow", Supplier { ShadowFluidType() })
+        val MELTING_SHADOW: DeferredHolder<Fluid, BaseFlowingFluid> =
+            FLUIDS.register("melting_shadow", Supplier<BaseFlowingFluid> {
+            ShadowSource(shadowFluidProperties())
+        })
+        val FLOWING_MELTING_SHADOW: DeferredHolder<Fluid, BaseFlowingFluid> =
+            FLUIDS.register("flowing_melting_shadow", Supplier<BaseFlowingFluid> {
+            ShadowFlowing(shadowFluidProperties())
+        })
+
+        private fun shadowFluidProperties() = BaseFlowingFluid.Properties(
+            Supplier<FluidType> { MELTING_SHADOW_TYPE.get() },
+            Supplier<Fluid> { MELTING_SHADOW.get() },
+            Supplier<Fluid> { FLOWING_MELTING_SHADOW.get() }
+        ).bucket(Supplier { MELTING_SHADOW_BUCKET.get() })
+            .block(Supplier { MELTING_SHADOW_BLOCK.get() })
+            .slopeFindDistance(2)
+            .levelDecreasePerBlock(2)
+            .tickRate(40)
 
         private val BLOCK_ENTITIES = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, MODID)
         val WELL_BLOCK_ENTITY = BLOCK_ENTITIES.register("well_barrel", Supplier {
@@ -134,19 +184,33 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         val WELL_MENU = MENUS.register("well", Supplier {
             MenuType(IContainerFactory(::WellMenu), net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS)
         })
+        val SHADOW_LANTERN_MENU = MENUS.register("shadow_lantern", Supplier {
+            MenuType(IContainerFactory(::ShadowLanternMenu), net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS)
+        })
 
         private val RECIPE_TYPES = DeferredRegister.create(Registries.RECIPE_TYPE, MODID)
         val WELL_RECIPE_TYPE = RECIPE_TYPES.register("well", Supplier {
             RecipeType.simple<WellRecipe>(ResourceLocation.fromNamespaceAndPath(MODID, "well"))
         })
+        val LANTERN_FUEL_TYPE = RECIPE_TYPES.register("lantern_fuel", Supplier {
+            RecipeType.simple<LanternFuelRecipe>(ResourceLocation.fromNamespaceAndPath(MODID, "lantern_fuel"))
+        })
         private val RECIPE_SERIALIZERS = DeferredRegister.create(Registries.RECIPE_SERIALIZER, MODID)
         val WELL_RECIPE_SERIALIZER = RECIPE_SERIALIZERS.register("well", Supplier<RecipeSerializer<WellRecipe>> {
             WellRecipe.Serializer
         })
+        val LANTERN_FUEL_SERIALIZER = RECIPE_SERIALIZERS.register("lantern_fuel",
+            Supplier<RecipeSerializer<LanternFuelRecipe>> { LanternFuelRecipe.Serializer })
 
         // Create a Deferred Register to hold Items which will all be registered under the "runicwell" namespace
         @JvmField
         val ITEMS: DeferredRegister.Items = DeferredRegister.createItems(MODID)
+        val MELTING_SHADOW_BUCKET = ITEMS.register("melting_shadow_bucket", Supplier {
+            BucketItem(MELTING_SHADOW.get(), Item.Properties().stacksTo(1))
+        })
+        val SHADOW_BANISHING_LANTERN = ITEMS.register("shadow_banishing_lantern", Supplier {
+            ShadowBanishingLanternItem(Item.Properties().stacksTo(1))
+        })
 
         // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "runicwell" namespace
         @JvmField

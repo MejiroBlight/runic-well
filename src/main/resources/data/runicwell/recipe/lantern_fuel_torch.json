@@ -1,0 +1,7 @@
+{
+  "type": "runicwell:lantern_fuel",
+  "ingredient": {
+    "item": "minecraft:torch"
+  },
+  "amount": 20
+}

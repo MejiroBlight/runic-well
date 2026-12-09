@@ -10,6 +10,7 @@ import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.NbtUtils
 import net.minecraft.nbt.Tag
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
@@ -18,6 +19,8 @@ import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.entity.BarrelBlockEntity
 import net.minecraft.world.level.block.entity.BlockEntity
+import net.minecraft.world.level.block.entity.HopperBlockEntity
+import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity
 import net.minecraft.world.level.block.SlabBlock
 import net.minecraft.world.level.block.state.properties.SlabType
 import net.minecraft.world.level.material.PushReaction
@@ -38,8 +41,8 @@ class RunicWellGameTests {
         private val layers = arrayOf(
             arrayOf("_B_", "BBB", "_B_"),
             arrayOf("_B_", "BWB", "_B_"),
-            arrayOf("LBL", "B.B", "LCR"),
-            arrayOf("H_H", "H.H", "H_H"),
+            arrayOf("LBL", "BXB", "LCR"),
+            arrayOf("H_H", "HXH", "H_H"),
             arrayOf("FFF", "_N_", "FFF"),
             arrayOf("SSS", "SPS", "SSS")
         )
@@ -66,7 +69,7 @@ class RunicWellGameTests {
                 'H' to Blocks.STONE_BRICK_WALL, 'F' to Blocks.OAK_FENCE,
                 'C' to Blocks.CHISELED_STONE_BRICKS, 'R' to Blocks.BARREL,
                 'N' to Blocks.CHAIN, 'S' to Blocks.OAK_SLAB, 'P' to Blocks.OAK_PLANKS,
-                '.' to Blocks.AIR, '_' to Blocks.AIR
+                'X' to Blocks.AIR, '.' to Blocks.AIR, '_' to Blocks.AIR
             )
             for (layer in layers.indices) for (row in 0..2) for (column in 0..2) {
                 val pos = position(anchor, rotation, layer, row, column)
@@ -98,7 +101,10 @@ class RunicWellGameTests {
                 (level.getBlockEntity(barrel) as BarrelBlockEntity).setItem(0, ItemStack(Items.DIAMOND, 3))
                 val event = interact(helper, chiseled)
                 check(event.isCanceled && event.itemStack.count == 1) { "Activation failed for rotation $rotation" }
-                check(level.getBlockState(gateway).`is`(Blocks.END_GATEWAY))
+                check(level.getBlockState(gateway).`is`(RunicWell.WELL_GATEWAY.get()))
+                check(!(level.getBlockEntity(gateway) as TheEndGatewayBlockEntity).isSpawning)
+                check(level.getBlockState(position(anchor, rotation, 2, 1, 1)).`is`(Blocks.BARRIER))
+                check(level.getBlockState(position(anchor, rotation, 3, 1, 1)).`is`(Blocks.BARRIER))
                 check(level.getBlockState(barrel).`is`(RunicWell.WELL_BARREL.get()))
                 check(level.getBlockState(barrel).pistonPushReaction == PushReaction.BLOCK)
                 val saved = WellSavedData.get(level).save(CompoundTag(), level.registryAccess())
@@ -117,12 +123,14 @@ class RunicWellGameTests {
                 val player = event.entity
                 val ignored = BlockEvent.BreakEvent(level, wildcard, level.getBlockState(wildcard), player)
                 NeoForge.EVENT_BUS.post(ignored)
-                check(!ignored.isCanceled && level.getBlockState(gateway).`is`(Blocks.END_GATEWAY))
+                check(!ignored.isCanceled && level.getBlockState(gateway).`is`(RunicWell.WELL_GATEWAY.get()))
 
                 val broken = BlockEvent.BreakEvent(level, chiseled, level.getBlockState(chiseled), player)
                 NeoForge.EVENT_BUS.post(broken)
                 check(!broken.isCanceled)
                 check(level.getBlockState(gateway).`is`(Blocks.WATER))
+                check(level.getBlockState(position(anchor, rotation, 2, 1, 1)).isAir)
+                check(level.getBlockState(position(anchor, rotation, 3, 1, 1)).isAir)
                 check(level.getBlockState(barrel).`is`(Blocks.BARREL))
                 check(level.getBlockState(barrel).getValue(BarrelBlock.FACING) == Direction.EAST)
             }
@@ -153,6 +161,52 @@ class RunicWellGameTests {
             }
         }
 
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
+        fun occupiedWellCannotActivate(helper: GameTestHelper) {
+            val level = helper.level
+            val anchor = helper.absolutePos(BlockPos(4, 4, 4))
+            build(helper, anchor, 0)
+            val chiseled = position(anchor, 0, 2, 2, 1)
+            val cow = EntityType.COW.create(level) ?: error("Unable to create test cow")
+            cow.setPos(anchor.x + 0.5, anchor.y + 2.0, anchor.z + 0.5)
+            check(level.addFreshEntity(cow))
+            val interaction = interact(helper, chiseled)
+            check(interaction.isCanceled && interaction.itemStack.count == 2) {
+                "Activation was allowed while a mob occupied the well"
+            }
+            check(level.getBlockState(position(anchor, 0, 1, 1, 1)).`is`(Blocks.WATER)) {
+                "Gateway changed despite an occupying mob"
+            }
+            check(level.getBlockState(position(anchor, 0, 2, 1, 1)).isAir) {
+                "Barrier appeared despite an occupying mob"
+            }
+            helper.succeed()
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 2600)
+        fun gatewayStaysWithoutBeam(helper: GameTestHelper) {
+            val level = helper.level
+            val anchor = helper.absolutePos(BlockPos(4, 4, 4))
+            build(helper, anchor, 0)
+            val gateway = position(anchor, 0, 1, 1, 1)
+            val chiseled = position(anchor, 0, 2, 2, 1)
+            check(interact(helper, chiseled).isCanceled)
+            val item = ItemEntity(level, gateway.x + 0.5, gateway.y + 0.5, gateway.z + 0.5,
+                ItemStack(Items.DIAMOND))
+            item.setNoGravity(true)
+            check(level.addFreshEntity(item))
+            helper.runAfterDelay(5) {
+                check(!(level.getBlockEntity(gateway) as TheEndGatewayBlockEntity).isCoolingDown)
+            }
+            helper.runAfterDelay(2450) {
+                val entity = level.getBlockEntity(gateway) as TheEndGatewayBlockEntity
+                check(!entity.isSpawning && !entity.isCoolingDown)
+                helper.succeed()
+            }
+        }
+
             @JvmStatic
             @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", batch = "processing", timeoutTicks = 100)
             fun processing(helper: GameTestHelper) {
@@ -167,6 +221,19 @@ class RunicWellGameTests {
                 val recipe = ResourceLocation.fromNamespaceAndPath("runicwell", "example")
                 val alternate = ResourceLocation.fromNamespaceAndPath("runicwell", "test_alternate")
                 check(well.selectRecipe(recipe))
+                check(well.getSlotsForFace(Direction.UP).contentEquals(intArrayOf(0, 1, 2, 3)))
+                check(well.getSlotsForFace(Direction.DOWN).contentEquals(intArrayOf(4)))
+                check(well.canPlaceItemThroughFace(1, ItemStack(Items.OAK_PLANKS), Direction.UP))
+                check(!well.canPlaceItemThroughFace(0, ItemStack(Items.OAK_PLANKS), Direction.UP))
+                check(!well.canPlaceItemThroughFace(1, ItemStack(Items.OAK_PLANKS), Direction.DOWN))
+                check(well.canTakeItemThroughFace(4, ItemStack(Items.GOLD_INGOT), Direction.DOWN))
+                check(!well.canTakeItemThroughFace(4, ItemStack(Items.GOLD_INGOT), Direction.UP))
+                val wrongItem = HopperBlockEntity.addItem(null, well, ItemStack(Items.GOLD_INGOT), Direction.UP)
+                check(wrongItem.count == 1 && well.inventory.getItem(0).isEmpty)
+                val insertedPlanks = HopperBlockEntity.addItem(null, well,
+                    ItemStack(Items.OAK_PLANKS), Direction.UP)
+                check(insertedPlanks.isEmpty && well.inventory.getItem(1).`is`(Items.OAK_PLANKS))
+                well.inventory.clearContent()
                 val menu = WellMenu(1, event.entity.inventory, well)
                 check(menu.uiSlot("input.0").mayPlace(ItemStack(Items.IRON_INGOT)))
                 check(!menu.uiSlot("input.0").mayPlace(ItemStack(Items.GOLD_INGOT)))

@@ -4,8 +4,9 @@ Minecraft 1.21.1 / NeoForge mod using Kotlin for Forge.
 Mejiro Core is included as the `libs/mejiro-core` submodule and connected through a Gradle composite build.
 After cloning, initialize it with `git submodule update --init --recursive`.
 
-Patchouli is required at runtime; KubeJS is optional. The development runtime
-includes KubeJS and its required Rhino dependency. All three are resolved from Curse Maven.
+Patchouli is required at runtime; KubeJS and JEI are optional. The development
+runtime includes KubeJS, its required Rhino dependency, and JEI. These mods are
+resolved from Curse Maven.
 
 ## Runic Well
 
@@ -24,6 +25,10 @@ horizontal direction. Use an item in the `runicwell:activation_items` tag
 (an echo shard by default) on the chiseled stone bricks to activate it. One
 item is consumed outside creative mode. Activation is disabled in the End,
 where a vanilla end gateway would otherwise generate an exit automatically.
+Activation is blocked while any player or mob is within the structure. The
+water becomes a non-teleporting, beamless gateway; the center of the third and
+fourth layers becomes transparent barrier blocks. Enchantment-table particles
+and vault ambient sounds mark the active well.
 The barrel drops its contents and becomes the Runic Well interface. Select a
 recipe on the left, then place the matching ingredients in the four input slots.
 Processing repeats while ingredients and output space are available. Missing
@@ -31,6 +36,9 @@ ingredients reset progress; a full or incompatible output pauses it. Changing
 recipes drops the input items and resets progress. Breaking a required block
 deactivates the well, dropping its input and output and restoring the gateway
 to water and the special barrel to an empty barrel.
+Hoppers insert matching ingredients from above or the sides into their
+corresponding recipe slots, and extract the result from below. Each completed
+operation plays the bucket-filling sound.
 Run `.\gradlew.bat runGameTestServer` to exercise the structure in a test world.
 
 ### KubeJS
@@ -64,6 +72,31 @@ is a positive number of game ticks. The output must fit in one stack. Ingredient
 tags display a rotating preview of matching items. Use `/reload` after editing
 server scripts; reloaded or removed recipes reset progress and drop affected
 inputs. These formats also work in data packs without KubeJS.
+When JEI is installed, Runic Well recipes appear in their own recipe category.
+
+## Melting Shadow and lantern
+
+The Melting Shadow is a viscous, non-source-forming fluid. Contact applies
+Blindness and Wither II. The Shadow-Banishing Lantern opens its
+charging screen when used; accepted fuel items are consumed and add light up
+to a maximum of 3600.
+
+Lantern fuels are data-driven and can be added, removed, or replaced from
+KubeJS with the `runicwell:lantern_fuel` recipe type:
+
+```js
+ServerEvents.recipes(event => {
+  event.custom({
+    type: 'runicwell:lantern_fuel',
+    ingredient: { item: 'minecraft:glowstone_dust' },
+    amount: 40
+  }).id('runicwell:lantern_glowstone_dust')
+})
+```
+
+By default, glowstone dust adds 40 light and torches add 20. Fuel recipe
+amounts must be between 1 and 3600. The built-in fluid bucket and lantern are
+available from the Tools & Utilities creative tab.
 
 ## Template
 

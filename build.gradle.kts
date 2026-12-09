@@ -138,6 +138,8 @@ dependencies {
     implementation("mejiroblight:mejiro_core:$mejiro_core_version")
 
     implementation("curse.maven:patchouli-306770:7730942")
+    compileOnly("curse.maven:jei-238222:9351272")
+    localRuntime("curse.maven:jei-238222:9351272")
     compileOnly("curse.maven:kubejs-238086:9396059")
     localRuntime("curse.maven:kubejs-238086:9396059")
     localRuntime("curse.maven:rhino-416294:8218748")

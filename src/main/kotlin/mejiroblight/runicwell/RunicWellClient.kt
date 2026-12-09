@@ -13,6 +13,7 @@ import net.neoforged.neoforge.client.gui.IConfigScreenFactory
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent
 import mejiroblight.runicwell.well.WellScreen
+import mejiroblight.runicwell.shadow.ShadowLanternScreen
 
 // This class will not load on dedicated servers. Accessing client side code from here is safe.
 @Mod(
@@ -30,6 +31,7 @@ class RunicWellClient(container: ModContainer, modEventBus: IEventBus) {
             IConfigScreenFactory { mod: ModContainer, parent: Screen -> ConfigurationScreen(mod, parent) })
         modEventBus.addListener<RegisterMenuScreensEvent> { event ->
             event.register(RunicWell.WELL_MENU.get(), ::WellScreen)
+            event.register(RunicWell.SHADOW_LANTERN_MENU.get(), ::ShadowLanternScreen)
         }
     }
 

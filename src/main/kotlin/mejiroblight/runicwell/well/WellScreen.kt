@@ -8,8 +8,10 @@ import mejiroblight.mejiro_core.ui.UiComponents
 import mejiroblight.mejiro_core.ui.UiContainerScreen
 import mejiroblight.mejiro_core.ui.UiNode
 import net.minecraft.client.Minecraft
+import net.minecraft.client.resources.sounds.SimpleSoundInstance
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.network.chat.Component
+import net.minecraft.sounds.SoundEvents
 import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.crafting.RecipeHolder
@@ -94,7 +96,12 @@ class WellScreen(menu: WellMenu, inventory: Inventory, title: Component) :
                 ui.text({ it.textColor("#FFE7D8BF") }, "${holder.value().time / 20.0}s")
             )
         ).onClick {
-            if (it.button() == 0) PacketDistributor.sendToServer(SelectWellRecipe(menu.containerId, holder.id()))
+            if (it.button() == 0) {
+                Minecraft.getInstance().soundManager.play(
+                    SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0f)
+                )
+                PacketDistributor.sendToServer(SelectWellRecipe(menu.containerId, holder.id()))
+            }
         }
 
     override fun renderLabels(graphics: GuiGraphics, mouseX: Int, mouseY: Int) = Unit

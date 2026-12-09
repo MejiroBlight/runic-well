@@ -28,7 +28,8 @@ class WellMenu private constructor(
         for (i in 0 until 4) {
             addUiSlot("input.$i", object : Slot(container, i, 0, 0) {
                 override fun mayPlace(stack: ItemStack): Boolean =
-                    selectedRecipe()?.value()?.inputs?.getOrNull(i)?.ingredient?.test(stack) == true
+                    well?.canPlaceItem(i, stack)
+                        ?: (selectedRecipe()?.value()?.inputs?.getOrNull(i)?.ingredient?.test(stack) == true)
             })
         }
         addUiSlot("output", object : Slot(container, 4, 0, 0) {

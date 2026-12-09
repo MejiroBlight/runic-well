@@ -1,7 +1,10 @@
 {
   "itemGroup.runicwell": "Runic Well Tab",
   "block.runicwell.example_block": "Example Block",
+  "block.runicwell.melting_shadow": "Melting Shadow",
   "item.runicwell.example_item": "Example Item",
+  "item.runicwell.melting_shadow_bucket": "Melting Shadow Bucket",
+  "item.runicwell.shadow_banishing_lantern": "Shadow-Banishing Lantern",
 
   "runicwell.configuration.title": "Runic Well Configs",
   "runicwell.configuration.section.runicwell.common.toml": "Runic Well Configs",
@@ -11,5 +14,11 @@
   "runicwell.configuration.magicNumberIntroduction": "Magic Number Text",
   "runicwell.configuration.magicNumber": "Magic Number",
   "message.runicwell.well_not_in_end": "The Runic Well cannot be activated in the End.",
-  "container.runicwell.well": "Runic Well"
+  "message.runicwell.well_occupied": "Clear all players and mobs from the Runic Well before activating it.",
+  "container.runicwell.well": "Runic Well",
+  "container.runicwell.shadow_lantern": "Shadow-Banishing Lantern",
+  "tooltip.runicwell.shadow_lantern.light": "Light: %s / %s",
+  "tooltip.runicwell.shadow_lantern.fuel": "Insert a configured light source",
+  "jei.runicwell.category": "Runic Well",
+  "jei.runicwell.processing_time": "Processing time: %s seconds"
 }
