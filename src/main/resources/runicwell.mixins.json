@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "mejiroblight.runicwell.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "EnderManAmbientParticleMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

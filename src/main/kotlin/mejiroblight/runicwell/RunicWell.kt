@@ -36,6 +36,7 @@ import net.minecraft.world.level.material.Fluid
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.entity.animal.axolotl.Axolotl
+import net.minecraft.world.entity.monster.EnderMan
 import net.minecraft.world.level.block.entity.BlockEntityType
 import net.minecraft.world.inventory.MenuType
 import net.minecraft.world.item.crafting.RecipeSerializer
@@ -85,6 +86,7 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         ENTITY_TYPES.register(modEventBus)
         modEventBus.addListener<EntityAttributeCreationEvent> { event ->
             event.put(WELL_AMPHIBIAN.get(), Axolotl.createAttributes().build())
+            event.put(CAVE_ENDERMAN.get(), EnderMan.createAttributes().build())
         }
         modEventBus.addListener(SelectWellRecipe::register)
         RunicWellStructure.register()
@@ -215,6 +217,9 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         val WELL_AMPHIBIAN_SPAWN_EGG = ITEMS.register("well_amphibian_spawn_egg", Supplier {
             SpawnEggItem(WELL_AMPHIBIAN.get(), 0xD6E8F0, 0x83BBDD, Item.Properties())
         })
+        val CAVE_ENDERMAN_SPAWN_EGG = ITEMS.register("cave_enderman_spawn_egg", Supplier {
+            SpawnEggItem(CAVE_ENDERMAN.get(), 0xD8E9F5, 0x527FA8, Item.Properties())
+        })
         val MOSS_SEAT_ITEM = ITEMS.register("moss_seat", Supplier {
             BlockItem(MOSS_SEAT.get(), Item.Properties())
         })
@@ -225,6 +230,12 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
                 .sized(0.75f, 0.42f)
                 .clientTrackingRange(10)
                 .build("$MODID:well_amphibian")
+        })
+        val CAVE_ENDERMAN = ENTITY_TYPES.register("cave_enderman", Supplier {
+            EntityType.Builder.of(::CaveEnderman, MobCategory.MONSTER)
+                .sized(0.6f, 2.0f)
+                .clientTrackingRange(10)
+                .build("$MODID:cave_enderman")
         })
 
         // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "runicwell" namespace
@@ -242,6 +253,7 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
                         output.accept(MELTING_SHADOW_BUCKET.get())
                         output.accept(SHADOW_BANISHING_LANTERN.get())
                         output.accept(WELL_AMPHIBIAN_SPAWN_EGG.get())
+                        output.accept(CAVE_ENDERMAN_SPAWN_EGG.get())
                         output.accept(MOSS_SEAT_ITEM.get())
                     }
                     .build()

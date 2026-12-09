@@ -5,6 +5,8 @@
   "item.runicwell.shadow_banishing_lantern": "Shadow-Banishing Lantern",
   "entity.runicwell.well_amphibian": "Well Amphibian",
   "item.runicwell.well_amphibian_spawn_egg": "Well Amphibian Spawn Egg",
+  "entity.runicwell.cave_enderman": "Cave Enderman",
+  "item.runicwell.cave_enderman_spawn_egg": "Cave Enderman Spawn Egg",
   "block.runicwell.moss_seat": "Moss Seat",
 
   "runicwell.configuration.title": "Runic Well Configs",

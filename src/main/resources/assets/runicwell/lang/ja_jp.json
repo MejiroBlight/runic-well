@@ -5,6 +5,8 @@
   "item.runicwell.shadow_banishing_lantern": "影払いのランタン",
   "entity.runicwell.well_amphibian": "井戸の両生類",
   "item.runicwell.well_amphibian_spawn_egg": "井戸の両生類のスポーンエッグ",
+  "entity.runicwell.cave_enderman": "ケイブエンダーマン",
+  "item.runicwell.cave_enderman_spawn_egg": "ケイブエンダーマンのスポーンエッグ",
   "block.runicwell.moss_seat": "苔のシート",
   "message.runicwell.well_not_in_end": "ルーンの井戸はエンドでは起動できません。",
   "message.runicwell.well_occupied": "ルーンの井戸の内部からプレイヤーやMobを退避させてから起動してください。",
