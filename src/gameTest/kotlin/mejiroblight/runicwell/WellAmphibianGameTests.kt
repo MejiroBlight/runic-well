@@ -233,11 +233,14 @@ class WellAmphibianGameTests {
             check(helper.level.addFreshEntity(amphibian))
 
             val player = FakePlayerFactory.getMinecraft(helper.level)
-            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack(Items.BUCKET))
-            val result = amphibian.mobInteract(player, InteractionHand.MAIN_HAND)
-            check(result == InteractionResult.PASS)
-            check(amphibian.isAlive && player.getItemInHand(InteractionHand.MAIN_HAND).`is`(Items.BUCKET)) {
-                "The Well Amphibian was picked up or the bucket was consumed"
+            for (bucket in listOf(Items.BUCKET, Items.WATER_BUCKET)) {
+                val heldBucket = ItemStack(bucket)
+                player.setItemInHand(InteractionHand.MAIN_HAND, heldBucket)
+                val result = amphibian.mobInteract(player, InteractionHand.MAIN_HAND)
+                check(result == InteractionResult.PASS)
+                check(amphibian.isAlive && heldBucket.`is`(bucket) && heldBucket.count == 1) {
+                    "The Well Amphibian was picked up or the bucket was consumed: $bucket"
+                }
             }
             helper.succeed()
         }

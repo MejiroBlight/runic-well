@@ -69,7 +69,10 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
     override fun isInWaterOrBubble(): Boolean = super.isInWaterOrBubble() || isTouchingSwimmableFluid()
 
     override fun mobInteract(player: Player, hand: InteractionHand): InteractionResult {
-        if (player.getItemInHand(hand).`is`(Items.BUCKET)) return InteractionResult.PASS
+        val heldItem = player.getItemInHand(hand)
+        if (heldItem.`is`(Items.BUCKET) || heldItem.`is`(Items.WATER_BUCKET)) {
+            return InteractionResult.PASS
+        }
         return super.mobInteract(player, hand)
     }
 

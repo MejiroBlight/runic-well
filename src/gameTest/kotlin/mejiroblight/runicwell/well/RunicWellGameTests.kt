@@ -10,6 +10,7 @@ import net.minecraft.nbt.CompoundTag
 import net.minecraft.nbt.NbtUtils
 import net.minecraft.nbt.Tag
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.InteractionResult
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.item.ItemStack
@@ -180,6 +181,25 @@ class RunicWellGameTests {
             }
             check(level.getBlockState(position(anchor, 0, 2, 1, 1)).isAir) {
                 "Barrier appeared despite an occupying mob"
+            }
+            helper.succeed()
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
+        fun shadowLanternDoesNotOpenOnBarrierBlocks(helper: GameTestHelper) {
+            val level = helper.level
+            val pos = helper.absolutePos(BlockPos(2, 2, 2))
+            level.setBlock(pos, Blocks.BARRIER.defaultBlockState(), Block.UPDATE_ALL)
+            val player = FakePlayerFactory.getMinecraft(level)
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack(RunicWell.SHADOW_BANISHING_LANTERN.get()))
+            val hit = BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)
+            val event = PlayerInteractEvent.RightClickBlock(player, InteractionHand.MAIN_HAND, pos, hit)
+
+            NeoForge.EVENT_BUS.post(event)
+
+            check(event.isCanceled && event.cancellationResult == InteractionResult.SUCCESS) {
+                "Right-clicking a barrier with the Shadow-Banishing Lantern should be consumed"
             }
             helper.succeed()
         }

@@ -55,6 +55,34 @@ class ShadowFeaturesGameTests {
             check(stemResult.result().isPresent) {
                 "Well Bottom dimension data is invalid: ${stemResult.error().map { it.message() }.orElse("unknown error")}"
             }
+            val settings = json.asJsonObject.getAsJsonObject("generator").getAsJsonObject("settings")
+            val layer = settings.getAsJsonArray("layers").single().asJsonObject
+            check(layer.get("block").asString == "minecraft:bedrock" && layer.get("height").asInt == 128) {
+                "Well Bottom should generate a bedrock-filled world"
+            }
+
+            val dimensionTypeResource = server.resourceManager
+                .getResource(ResourceLocation.fromNamespaceAndPath(RunicWell.MODID, "dimension_type/well_bottom.json"))
+                .orElseThrow()
+            val dimensionType = dimensionTypeResource.openAsReader().use(JsonParser::parseReader).asJsonObject
+            check(dimensionType.get("min_y").asInt == 0 &&
+                dimensionType.get("height").asInt == 128 &&
+                dimensionType.get("logical_height").asInt == 128
+            ) {
+                "Well Bottom must use an aligned engine height starting at Y=0"
+            }
+            helper.succeed()
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
+        fun wellBottomInitializeCommandIsRegistered(helper: GameTestHelper) {
+            val server = helper.level.server
+            val command = server.commands.dispatcher.root
+                .getChild("runicwell")
+                ?.getChild("well_bottom")
+                ?.getChild("initialize")
+            check(command != null) { "The Well Bottom initialize command was not registered" }
             helper.succeed()
         }
 
