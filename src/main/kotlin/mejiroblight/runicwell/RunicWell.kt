@@ -177,6 +177,9 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         val WELL_BLOCK_ENTITY = BLOCK_ENTITIES.register("well_barrel", Supplier {
             BlockEntityType.Builder.of(::WellBlockEntity, WELL_BARREL.get()).build(null)
         })
+        val MOSS_SEAT_BLOCK_ENTITY = BLOCK_ENTITIES.register("moss_seat", Supplier {
+            BlockEntityType.Builder.of(::MossSeatBlockEntity, MOSS_SEAT.get()).build(null)
+        })
 
         private val MENUS = DeferredRegister.create(Registries.MENU, MODID)
         val WELL_MENU = MENUS.register("well", Supplier {

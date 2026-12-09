@@ -36,6 +36,7 @@ class RunicWellClient(container: ModContainer, modEventBus: IEventBus) {
         }
         modEventBus.addListener<EntityRenderersEvent.RegisterRenderers> { event ->
             event.registerEntityRenderer(RunicWell.WELL_AMPHIBIAN.get(), ::WellAmphibianRenderer)
+            event.registerBlockEntityRenderer(RunicWell.MOSS_SEAT_BLOCK_ENTITY.get(), ::MossSeatBlockEntityRenderer)
         }
     }
 

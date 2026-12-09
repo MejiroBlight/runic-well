@@ -1,17 +1,18 @@
 package mejiroblight.runicwell
 
 import net.minecraft.core.BlockPos
+import net.minecraft.tags.FluidTags
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.InteractionResult
 import net.minecraft.gametest.framework.GameTest
 import net.minecraft.gametest.framework.GameTestHelper
-import net.minecraft.world.effect.MobEffectInstance
-import net.minecraft.world.effect.MobEffects
 import net.minecraft.world.entity.ai.attributes.Attributes
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.level.block.Blocks
-import net.minecraft.world.phys.AABB
+import net.minecraft.world.phys.BlockHitResult
+import net.minecraft.world.phys.Vec3
+import net.minecraft.core.Direction
 import net.neoforged.neoforge.common.util.FakePlayerFactory
 import net.neoforged.neoforge.gametest.GameTestHolder
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate
@@ -20,25 +21,6 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate
 @PrefixGameTestTemplate(false)
 class WellAmphibianGameTests {
     companion object {
-        private fun clearNearbyMossSeats(helper: GameTestHelper, origin: BlockPos) {
-            val level = helper.level
-            for (x in origin.x - 16..origin.x + 16) {
-                for (y in origin.y - 8..origin.y + 8) {
-                    for (z in origin.z - 16..origin.z + 16) {
-                        val pos = BlockPos(x, y, z)
-                        if (level.getBlockState(pos).`is`(RunicWell.MOSS_SEAT.get())) {
-                            level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3)
-                        }
-                    }
-                }
-            }
-            val bounds = AABB(
-                origin.x - 16.0, origin.y - 8.0, origin.z - 16.0,
-                origin.x + 17.0, origin.y + 9.0, origin.z + 17.0
-            )
-            level.getEntitiesOfClass(WellAmphibian::class.java, bounds).forEach { it.discard() }
-        }
-
         @JvmStatic
         @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
         fun wellAmphibianCanSpawn(helper: GameTestHelper) {
@@ -55,73 +37,163 @@ class WellAmphibianGameTests {
         }
 
         @JvmStatic
-        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", batch = "amphibian_home", timeoutTicks = 300)
-        fun wellAmphibianResistsEffectsAndRecognizesMossSeat(helper: GameTestHelper) {
-            val level = helper.level
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
+        fun wellAmphibianDoesNotDrownOrDryOutAndKeepsNormalSpeed(helper: GameTestHelper) {
+            val amphibian = RunicWell.WELL_AMPHIBIAN.get().create(helper.level)
+                ?: error("Unable to create the Well Amphibian")
+            amphibian.setNoAi(true)
             val spawnPos = helper.absolutePos(BlockPos(2, 2, 2))
-            clearNearbyMossSeats(helper, spawnPos)
-            val seat = spawnPos.offset(3, 0, 0)
-            for (x in spawnPos.x - 2..seat.x + 2) {
-                for (z in spawnPos.z - 2..spawnPos.z + 2) {
+            amphibian.setPos(spawnPos.x + 0.5, spawnPos.y.toDouble(), spawnPos.z + 0.5)
+            check(helper.level.addFreshEntity(amphibian))
+
+            check(amphibian.isInvulnerableTo(helper.level.damageSources().drown())) {
+                "Well Amphibian must ignore drowning damage"
+            }
+            check(amphibian.isInvulnerableTo(helper.level.damageSources().dryOut())) {
+                "Well Amphibian must ignore dry-out damage"
+            }
+            val speed = amphibian.getAttribute(Attributes.MOVEMENT_SPEED)
+                ?: error("Well Amphibian has no movement speed attribute")
+            check(speed.value == speed.baseValue) {
+                "Well Amphibian should keep its unmodified movement speed: ${speed.value}"
+            }
+            helper.succeed()
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 4500)
+        fun wellAmphibianCyclesBetweenWaterAndLand(helper: GameTestHelper) {
+            val level = helper.level
+            val spawnPos = helper.absolutePos(BlockPos(3, 3, 5))
+            val seat = spawnPos.offset(4, 0, 0)
+            for (x in spawnPos.x - 12..spawnPos.x + 16) {
+                for (z in spawnPos.z - 12..spawnPos.z + 12) {
                     level.setBlock(BlockPos(x, spawnPos.y - 1, z), Blocks.STONE.defaultBlockState(), 3)
+                    level.setBlock(BlockPos(x, spawnPos.y - 2, z), Blocks.STONE.defaultBlockState(), 3)
+                    level.setBlock(BlockPos(x, spawnPos.y - 3, z), Blocks.STONE.defaultBlockState(), 3)
+                }
+            }
+            for (x in spawnPos.x + 5..spawnPos.x + 8) {
+                for (z in spawnPos.z - 1..spawnPos.z + 1) {
+                    level.setBlock(BlockPos(x, spawnPos.y - 1, z), Blocks.WATER.defaultBlockState(), 3)
                 }
             }
             level.setBlock(seat, RunicWell.MOSS_SEAT.get().defaultBlockState(), 3)
+
+            val waterPos = BlockPos(spawnPos.x + 5, spawnPos.y - 1, spawnPos.z)
+            check(level.getFluidState(waterPos).`is`(net.minecraft.tags.FluidTags.WATER)) {
+                "The habitat test water must be tagged as water"
+            }
 
             val amphibian = RunicWell.WELL_AMPHIBIAN.get().create(level)
                 ?: error("Unable to create the Well Amphibian")
             amphibian.setPos(spawnPos.x + 0.5, spawnPos.y.toDouble(), spawnPos.z + 0.5)
             check(level.addFreshEntity(amphibian))
-            val candidatePath = listOf(
-                seat.north(),
-                seat.south(),
-                seat.east(),
-                seat.west()
-            ).any { amphibian.navigation.createPath(it, 0)?.canReach() == true }
-            check(candidatePath) {
-                "The Moss Seat should be path-reachable"
-            }
-            check(!amphibian.canBeAffected(MobEffectInstance(MobEffects.WITHER, 100)))
-            check(!amphibian.canBeAffected(MobEffectInstance(MobEffects.BLINDNESS, 100)))
-            check(amphibian.canBeAffected(MobEffectInstance(MobEffects.MOVEMENT_SPEED, 100)))
 
-            level.setDayTime(14000L)
-            helper.runAfterDelay(20) {
-                val home = amphibian.homePosition
-                    ?: error(
-                        "Well Amphibian did not recognize the Moss Seat as its home; " +
-                            "mob=${amphibian.blockPosition()}, seat=${level.getBlockState(seat)}, " +
-                            "reachable=${listOf(seat.north(), seat.south(), seat.east(), seat.west()).map { pos ->
-                                amphibian.navigation.createPath(pos, 0)?.canReach()
-                            }}"
-                    )
-                check(home == seat) {
-                    "Well Amphibian should use the Moss Seat as its home"
-                }
-                val target = amphibian.navigation.targetPos
-                check(amphibian.navigation.isInProgress && target != null && target.distSqr(home) <= 9L
+            fun waitForLand(ticksLeft: Int) {
+                val amphibianPos = amphibian.blockPosition()
+                if (level.getFluidState(amphibianPos).isEmpty &&
+                    !level.getBlockState(amphibianPos.below()).getCollisionShape(level, amphibianPos.below()).isEmpty
                 ) {
-                    "Well Amphibian did not path back to its Moss Seat at night"
+                    helper.succeed()
+                } else if (ticksLeft <= 0) {
+                    error(
+                        "Well Amphibian did not return to land after swimming; " +
+                            "position=${amphibian.blockPosition()}, inWater=${amphibian.isInWaterOrBubble}"
+                    )
+                } else {
+                    helper.runAfterDelay(10) { waitForLand(ticksLeft - 10) }
                 }
-                helper.succeed()
             }
+
+            fun waitForWater(ticksLeft: Int) {
+                if (amphibian.isInWaterOrBubble) {
+                    helper.runAfterDelay(10) {
+                        check(amphibian.isInWaterOrBubble) {
+                            "Well Amphibian did not stay in water after entering it"
+                        }
+                        waitForLand(2000)
+                    }
+                } else if (ticksLeft <= 0) {
+                    error(
+                        "Well Amphibian did not find nearby water; " +
+                        "position=${amphibian.blockPosition()}, target=${amphibian.navigation.targetPos}, " +
+                        "path=${amphibian.navigation.isInProgress}, water=$waterPos"
+                    )
+                } else {
+                    helper.runAfterDelay(10) { waitForWater(ticksLeft - 10) }
+                }
+            }
+
+            helper.runAfterDelay(10) { waitForWater(2200) }
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 400)
+        fun mossSeatBaitAttractsOneAmphibianAndIsConsumed(helper: GameTestHelper) {
+            val level = helper.level
+            val origin = helper.absolutePos(BlockPos(2, 2, 2))
+            for (x in origin.x - 1..origin.x + 5) {
+                level.setBlock(BlockPos(x, origin.y - 1, origin.z), Blocks.STONE.defaultBlockState(), 3)
+            }
+            val seatPos = origin.offset(3, 0, 0)
+            level.setBlock(seatPos, RunicWell.MOSS_SEAT.get().defaultBlockState(), 3)
+            val seat = level.getBlockEntity(seatPos) as? MossSeatBlockEntity
+                ?: error("Moss Seat block entity was not created")
+            seat.setBait(ItemStack(Items.COD))
+
+            val amphibian = RunicWell.WELL_AMPHIBIAN.get().create(level)
+                ?: error("Unable to create the Well Amphibian")
+            amphibian.setPos(origin.x + 0.5, origin.y.toDouble(), origin.z + 0.5)
+            check(level.addFreshEntity(amphibian))
+            amphibian.interruptForMeal(seatPos)
+
+            fun waitForMeal(ticksLeft: Int) {
+                if (!seat.hasBait) {
+                    check(amphibian.blockPosition().distSqr(seatPos) <= 3L) {
+                        "Well Amphibian consumed bait without reaching the Moss Seat"
+                    }
+                    helper.succeed()
+                } else if (ticksLeft <= 0) {
+                    error(
+                        "Well Amphibian did not eat Moss Seat bait; " +
+                            "position=${amphibian.blockPosition()}, seat=$seatPos"
+                    )
+                } else {
+                    helper.runAfterDelay(5) { waitForMeal(ticksLeft - 5) }
+                }
+            }
+
+            helper.runAfterDelay(5) { waitForMeal(350) }
         }
 
         @JvmStatic
         @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
-        fun wellAmphibianGetsLandSpeedBonus(helper: GameTestHelper) {
-            val spawnPos = helper.absolutePos(BlockPos(2, 2, 2))
-            helper.level.setBlock(spawnPos.below(), Blocks.STONE.defaultBlockState(), 3)
-            val amphibian = RunicWell.WELL_AMPHIBIAN.get().create(helper.level)
-                ?: error("Unable to create the Well Amphibian")
-            amphibian.setNoAi(true)
-            amphibian.setPos(spawnPos.x + 0.5, spawnPos.y.toDouble(), spawnPos.z + 0.5)
-            check(helper.level.addFreshEntity(amphibian))
-            helper.runAfterDelay(2) {
-                val speed = amphibian.getAttributeValue(Attributes.MOVEMENT_SPEED)
-                check(speed >= 1.5) { "Land movement speed was not increased: $speed" }
-                helper.succeed()
+        fun mossSeatAcceptsAndRetrievesRawFish(helper: GameTestHelper) {
+            val level = helper.level
+            val pos = helper.absolutePos(BlockPos(2, 2, 2))
+            level.setBlock(pos, RunicWell.MOSS_SEAT.get().defaultBlockState(), 3)
+            val state = level.getBlockState(pos)
+            val player = FakePlayerFactory.getMinecraft(level)
+            val fish = ItemStack(Items.SALMON, 2)
+            player.setItemInHand(InteractionHand.MAIN_HAND, fish)
+            val hit = BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)
+            val block = RunicWell.MOSS_SEAT.get()
+
+            state.useItemOn(fish, level, player, InteractionHand.MAIN_HAND, hit)
+            val seat = level.getBlockEntity(pos) as? MossSeatBlockEntity
+                ?: error("Moss Seat block entity was not created")
+            check(seat.bait.`is`(Items.SALMON) && seat.bait.count == 1) {
+                "Moss Seat did not store exactly one raw fish"
             }
+            check(fish.count == 1) { "Placing raw fish did not consume exactly one item" }
+
+            state.useWithoutItem(level, player, hit)
+            check(!seat.hasBait) { "Moss Seat bait was not removed on retrieval" }
+            check(player.inventory.countItem(Items.SALMON) == 2) {
+                "Retrieved fish was not returned to the player's inventory"
+            }
+            helper.succeed()
         }
 
         @JvmStatic
@@ -145,6 +217,9 @@ class WellAmphibianGameTests {
             check(amphibian.isInWaterOrBubble) {
                 "Well Amphibian should use water-like swimming behavior in Melting Shadow"
             }
+            check(level.getFluidState(fluidPos).`is`(FluidTags.WATER)) {
+                "Melting Shadow should be included in the amphibian swim-path fluid tag"
+            }
             helper.succeed()
         }
 
@@ -167,55 +242,5 @@ class WellAmphibianGameTests {
             helper.succeed()
         }
 
-        @JvmStatic
-        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", batch = "amphibian_seat_claims", timeoutTicks = 300)
-        fun wellAmphibiansClaimDistinctReachableMossSeats(helper: GameTestHelper) {
-            val level = helper.level
-            val seatPositions = listOf(
-                helper.absolutePos(BlockPos(2, 1, 2)),
-                helper.absolutePos(BlockPos(7, 1, 2))
-            )
-            clearNearbyMossSeats(helper, seatPositions.first())
-            for (x in seatPositions.first().x - 1..seatPositions.last().x + 1) {
-                for (z in seatPositions.first().z - 1..seatPositions.first().z + 1) {
-                    level.setBlock(BlockPos(x, seatPositions.first().y - 1, z), Blocks.STONE.defaultBlockState(), 3)
-                }
-            }
-            for (pos in seatPositions) {
-                level.setBlock(pos, RunicWell.MOSS_SEAT.get().defaultBlockState(), 3)
-            }
-
-            val spawnPositions = listOf(
-                helper.absolutePos(BlockPos(2, 2, 2)),
-                helper.absolutePos(BlockPos(7, 2, 2))
-            )
-            val amphibians = spawnPositions.map { pos ->
-                val amphibian = RunicWell.WELL_AMPHIBIAN.get().create(level)
-                    ?: error("Unable to create the Well Amphibian")
-                amphibian.setPos(pos.x + 0.5, pos.y.toDouble(), pos.z + 0.5)
-                check(level.addFreshEntity(amphibian))
-                amphibian
-            }
-
-            level.setDayTime(14000L)
-            helper.runAfterDelay(30) {
-                val homes = amphibians.mapNotNull { it.homePosition }
-                check(homes.size == amphibians.size && homes.toSet().size == amphibians.size) {
-                    "Each Well Amphibian should claim a different Moss Seat; " +
-                        "homes=${amphibians.map { it.homePosition }}, positions=${amphibians.map { it.blockPosition() }}, " +
-                        "seatPaths=${amphibians.map { amphibian ->
-                            seatPositions.map { seat ->
-                                listOf(seat.north(), seat.south(), seat.east(), seat.west()).map { pos ->
-                                    amphibian.navigation.createPath(pos, 0)?.canReach()
-                                }
-                            }
-                        }}"
-                }
-                check(homes.all { home -> seatPositions.any { it == home } }) {
-                    "Well Amphibians should recognize only Moss Seats as home"
-                }
-                helper.succeed()
-            }
-        }
     }
 }
