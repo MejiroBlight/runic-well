@@ -1,6 +1,7 @@
 package mejiroblight.runicwell.shadow
 
 import mejiroblight.runicwell.RunicWell
+import com.mojang.serialization.JsonOps
 import net.minecraft.core.BlockPos
 import net.minecraft.world.entity.EntityType
 import net.minecraft.gametest.framework.GameTest
@@ -10,6 +11,10 @@ import net.minecraft.world.effect.MobEffects
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.Items
 import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.dimension.LevelStem
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.resources.RegistryOps
+import com.google.gson.JsonParser
 import net.neoforged.neoforge.common.util.FakePlayerFactory
 import net.neoforged.neoforge.gametest.GameTestHolder
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate
@@ -26,8 +31,29 @@ class ShadowFeaturesGameTests {
             check(!RunicWell.MELTING_SHADOW_TYPE.get().canConvertToSource(
                 fluid.defaultFluidState(), helper.level, helper.absolutePos(BlockPos(1, 1, 1))
             )) { "Melting Shadow should not create source blocks" }
+            val entity = EntityType.COW.create(helper.level) ?: error("Unable to create test entity")
+            check(RunicWell.MELTING_SHADOW_TYPE.get().canSwim(entity)) {
+                "Entities should be able to swim in Melting Shadow"
+            }
             check(RunicWell.MELTING_SHADOW_BUCKET.get().content === fluid) {
                 "The bucket must contain the source Melting Shadow fluid"
+            }
+            helper.succeed()
+        }
+
+        @JvmStatic
+        @GameTest(templateNamespace = "minecraft", template = "bastion/mobs/empty", timeoutTicks = 100)
+        fun wellBottomDimensionDefinitionIsValid(helper: GameTestHelper) {
+            val server = helper.level.server
+            val resource = server.resourceManager
+                .getResource(ResourceLocation.fromNamespaceAndPath(RunicWell.MODID, "dimension/well_bottom.json"))
+                .orElseThrow()
+            val json = resource.openAsReader().use(JsonParser::parseReader)
+            val stemResult = LevelStem.CODEC.parse(
+                RegistryOps.create(JsonOps.INSTANCE, server.registryAccess()), json
+            )
+            check(stemResult.result().isPresent) {
+                "Well Bottom dimension data is invalid: ${stemResult.error().map { it.message() }.orElse("unknown error")}"
             }
             helper.succeed()
         }
@@ -39,6 +65,7 @@ class ShadowFeaturesGameTests {
             val pos = helper.absolutePos(BlockPos(4, 2, 4))
             level.setBlock(pos, RunicWell.MELTING_SHADOW_BLOCK.get()!!.defaultBlockState(), Block.UPDATE_ALL)
             val cow = EntityType.COW.create(level) ?: error("Unable to create test cow")
+            cow.setNoAi(true)
             cow.setPos(pos.x + 0.5, pos.y + 0.1, pos.z + 0.5)
             check(level.addFreshEntity(cow))
             helper.runAfterDelay(5) {

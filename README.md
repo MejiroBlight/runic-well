@@ -74,6 +74,16 @@ server scripts; reloaded or removed recipes reset progress and drop affected
 inputs. These formats also work in data packs without KubeJS.
 When JEI is installed, Runic Well recipes appear in their own recipe category.
 
+### Well Bottom Ruins
+
+Hold the Shadow-Banishing Lantern and right-click the barrier at the center of
+the fourth layer of an active Runic Well to enter the empty Well Bottom Ruins
+dimension. Breaking and placing blocks is disabled there. Each second, one
+light charge is consumed from a charged lantern in the player's inventory or
+offhand. If no charged lantern is carried, Blindness and Wither II are applied
+continuously. During testing, return with a command such as
+`/execute in minecraft:overworld run tp @s <x> <y> <z>`.
+
 ## Melting Shadow and lantern
 
 The Melting Shadow is a viscous, non-source-forming fluid. Contact applies

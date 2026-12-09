@@ -1,13 +1,19 @@
 {
+  "itemGroup.runicwell": "Runic Well",
   "block.runicwell.melting_shadow": "溶けだした影",
   "item.runicwell.melting_shadow_bucket": "溶けだした影入りバケツ",
   "item.runicwell.shadow_banishing_lantern": "影払いのランタン",
+  "entity.runicwell.well_amphibian": "井戸の両生類",
+  "item.runicwell.well_amphibian_spawn_egg": "井戸の両生類のスポーンエッグ",
+  "block.runicwell.moss_seat": "苔のシート",
   "message.runicwell.well_not_in_end": "ルーンの井戸はエンドでは起動できません。",
   "message.runicwell.well_occupied": "ルーンの井戸の内部からプレイヤーやMobを退避させてから起動してください。",
+  "message.runicwell.dimension_unavailable": "井戸底の遺跡に接続できません。",
+  "dimension.runicwell.well_bottom": "井戸底の遺跡",
   "container.runicwell.well": "Runic Well",
   "container.runicwell.shadow_lantern": "影払いのランタン",
   "tooltip.runicwell.shadow_lantern.light": "光残量: %s / %s",
-  "tooltip.runicwell.shadow_lantern.fuel": "設定された光源アイテムを投入",
+  "tooltip.runicwell.shadow_lantern.fuel": "光源アイテムを投入",
   "jei.runicwell.category": "ルーンの井戸",
   "jei.runicwell.processing_time": "加工時間: %s秒"
 }

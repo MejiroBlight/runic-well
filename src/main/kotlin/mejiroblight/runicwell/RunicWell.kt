@@ -15,16 +15,17 @@ import mejiroblight.runicwell.shadow.ShadowFluidType
 import mejiroblight.runicwell.shadow.ShadowLanternMenu
 import mejiroblight.runicwell.shadow.ShadowLiquidBlock
 import mejiroblight.runicwell.shadow.ShadowSource
+import mejiroblight.runicwell.shadow.ShadowFluidEffects
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.registries.Registries
+import net.minecraft.resources.ResourceKey
 import net.minecraft.network.chat.Component
-import net.minecraft.world.food.FoodProperties
-import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.BucketItem
+import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.CreativeModeTab
-import net.minecraft.world.item.CreativeModeTab.ItemDisplayParameters
-import net.minecraft.world.item.CreativeModeTabs
 import net.minecraft.world.item.Item
+import net.minecraft.world.item.SpawnEggItem
+import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockBehaviour
@@ -32,6 +33,9 @@ import net.minecraft.world.level.block.LiquidBlock
 import net.minecraft.world.level.material.MapColor
 import net.minecraft.world.level.material.PushReaction
 import net.minecraft.world.level.material.Fluid
+import net.minecraft.world.entity.EntityType
+import net.minecraft.world.entity.MobCategory
+import net.minecraft.world.entity.animal.axolotl.Axolotl
 import net.minecraft.world.level.block.entity.BlockEntityType
 import net.minecraft.world.inventory.MenuType
 import net.minecraft.world.item.crafting.RecipeSerializer
@@ -46,11 +50,10 @@ import net.neoforged.fml.common.Mod
 import net.neoforged.fml.config.ModConfig
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent
 import net.neoforged.neoforge.common.NeoForge
-import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent
 import net.neoforged.neoforge.event.server.ServerStartingEvent
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent
 import net.neoforged.neoforge.registries.DeferredBlock
 import net.neoforged.neoforge.registries.DeferredHolder
-import net.neoforged.neoforge.registries.DeferredItem
 import net.neoforged.neoforge.registries.DeferredRegister
 import net.neoforged.neoforge.registries.NeoForgeRegistries
 import net.neoforged.neoforge.network.IContainerFactory
@@ -79,20 +82,19 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         RECIPE_SERIALIZERS.register(modEventBus)
         FLUID_TYPES.register(modEventBus)
         FLUIDS.register(modEventBus)
+        ENTITY_TYPES.register(modEventBus)
+        modEventBus.addListener<EntityAttributeCreationEvent> { event ->
+            event.put(WELL_AMPHIBIAN.get(), Axolotl.createAttributes().build())
+        }
         modEventBus.addListener(SelectWellRecipe::register)
         RunicWellStructure.register()
+        WellBottomDimension.register()
+        ShadowFluidEffects.register()
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (RunicWell) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this)
-
-        // Register the item to a creative tab
-        modEventBus.addListener<BuildCreativeModeTabContentsEvent?> { event: BuildCreativeModeTabContentsEvent? ->
-            this.addCreative(
-                event!!
-            )
-        }
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC)
@@ -111,17 +113,6 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         Config.ITEM_STRINGS.get().forEach { item: String? -> LOGGER.info("ITEM >> {}", item) }
     }
 
-    // Add the example block item to the building blocks tab
-    private fun addCreative(event: BuildCreativeModeTabContentsEvent) {
-        if (event.tabKey === CreativeModeTabs.BUILDING_BLOCKS) {
-            event.accept(EXAMPLE_BLOCK_ITEM)
-        }
-        if (event.tabKey === CreativeModeTabs.TOOLS_AND_UTILITIES) {
-            event.accept(MELTING_SHADOW_BUCKET)
-            event.accept(SHADOW_BANISHING_LANTERN)
-        }
-    }
-
     // You can use SubscribeEvent and let the Event Bus discover methods to call
     @SubscribeEvent
     fun onServerStarting(event: ServerStartingEvent?) {
@@ -132,6 +123,10 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
     companion object {
         // Define mod id in a common place for everything to reference
         const val MODID: String = "runicwell"
+        val WELL_BOTTOM_DIMENSION: ResourceKey<Level> = ResourceKey.create(
+            Registries.DIMENSION,
+            ResourceLocation.fromNamespaceAndPath(MODID, "well_bottom")
+        )
 
         // Directly reference a slf4j logger
         @JvmField
@@ -151,6 +146,9 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
             ShadowLiquidBlock(MELTING_SHADOW.get(), BlockBehaviour.Properties.of()
                 .mapColor(MapColor.COLOR_BLUE).noCollission().replaceable().strength(100.0f)
                 .pushReaction(PushReaction.DESTROY))
+        })
+        val MOSS_SEAT = BLOCKS.register("moss_seat", Supplier {
+            MossSeatBlock(BlockBehaviour.Properties.ofFullCopy(Blocks.MOSS_CARPET).noOcclusion())
         })
 
         private val FLUID_TYPES = DeferredRegister.create(NeoForgeRegistries.Keys.FLUID_TYPES, MODID)
@@ -211,6 +209,20 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
         val SHADOW_BANISHING_LANTERN = ITEMS.register("shadow_banishing_lantern", Supplier {
             ShadowBanishingLanternItem(Item.Properties().stacksTo(1))
         })
+        val WELL_AMPHIBIAN_SPAWN_EGG = ITEMS.register("well_amphibian_spawn_egg", Supplier {
+            SpawnEggItem(WELL_AMPHIBIAN.get(), 0xD6E8F0, 0x83BBDD, Item.Properties())
+        })
+        val MOSS_SEAT_ITEM = ITEMS.register("moss_seat", Supplier {
+            BlockItem(MOSS_SEAT.get(), Item.Properties())
+        })
+
+        private val ENTITY_TYPES = DeferredRegister.create(Registries.ENTITY_TYPE, MODID)
+        val WELL_AMPHIBIAN = ENTITY_TYPES.register("well_amphibian", Supplier {
+            EntityType.Builder.of(::WellAmphibian, MobCategory.AXOLOTLS)
+                .sized(0.75f, 0.42f)
+                .clientTrackingRange(10)
+                .build("$MODID:well_amphibian")
+        })
 
         // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "runicwell" namespace
         @JvmField
@@ -218,36 +230,18 @@ class RunicWell(modEventBus: IEventBus, modContainer: ModContainer) {
             Registries.CREATIVE_MODE_TAB, MODID
         )
 
-        // Creates a new Block with the id "runicwell:example_block", combining the namespace and path
-        @JvmField
-        val EXAMPLE_BLOCK: DeferredBlock<Block?> =
-            BLOCKS.registerSimpleBlock("example_block", BlockBehaviour.Properties.of().mapColor(MapColor.STONE))
-
-        // Creates a new BlockItem with the id "runicwell:example_block", combining the namespace and path
-        @JvmField
-        val EXAMPLE_BLOCK_ITEM: DeferredItem<BlockItem?> = ITEMS.registerSimpleBlockItem("example_block", EXAMPLE_BLOCK)
-
-        // Creates a new food item with the id "runicwell:example_item", nutrition 1 and saturation 2
-        @JvmField
-        val EXAMPLE_ITEM: DeferredItem<Item> = ITEMS.registerSimpleItem(
-            "example_item", Item.Properties().food(
-                FoodProperties.Builder()
-                    .alwaysEdible().nutrition(1).saturationModifier(2f).build()
-            )
-        )
-
-        // Creates a creative tab with the id "runicwell:example_tab" for the example item, that is placed after the combat tab
-        val EXAMPLE_TAB: DeferredHolder<CreativeModeTab, CreativeModeTab> =
-            CREATIVE_MODE_TABS.register("example_tab", Supplier {
+        val RUNIC_WELL_TAB: DeferredHolder<CreativeModeTab, CreativeModeTab> =
+            CREATIVE_MODE_TABS.register("runicwell", Supplier {
                 CreativeModeTab.builder()
-                    .title(Component.translatable("itemGroup.$MODID")) //The language key for the title of your CreativeModeTab
-                    .withTabsBefore(CreativeModeTabs.COMBAT)
-                    .icon { EXAMPLE_ITEM.get().defaultInstance }
-                    .displayItems { _: ItemDisplayParameters?, output: CreativeModeTab.Output ->
-                        output.accept(
-                            EXAMPLE_ITEM.get()
-                        ) // Add the example item to the tab. For your own tabs, this method is preferred over the event
-                    }.build()
+                    .title(Component.translatable("itemGroup.$MODID"))
+                    .icon { SHADOW_BANISHING_LANTERN.get().defaultInstance }
+                    .displayItems { _, output: CreativeModeTab.Output ->
+                        output.accept(MELTING_SHADOW_BUCKET.get())
+                        output.accept(SHADOW_BANISHING_LANTERN.get())
+                        output.accept(WELL_AMPHIBIAN_SPAWN_EGG.get())
+                        output.accept(MOSS_SEAT_ITEM.get())
+                    }
+                    .build()
             })
     }
 }

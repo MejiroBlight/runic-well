@@ -162,7 +162,9 @@ tasks.withType<ProcessResources>().configureEach {
     )
 
     inputs.properties(replaceProperties)
-    expand(replaceProperties)
+    filesMatching("META-INF/neoforge.mods.toml") {
+        expand(replaceProperties)
+    }
     from("src/main/templates")
     into("build/generated/sources/modMetadata")
 }

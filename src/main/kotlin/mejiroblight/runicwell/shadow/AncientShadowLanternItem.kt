@@ -61,5 +61,16 @@ class ShadowBanishingLanternItem(properties: Properties) : Item(properties) {
             }
             return added
         }
+
+        fun removeLight(stack: ItemStack, amount: Int): Int {
+            val current = light(stack)
+            val removed = amount.coerceAtMost(current)
+            if (removed > 0) {
+                CustomData.update(DataComponents.CUSTOM_DATA, stack) { tag: CompoundTag ->
+                    tag.putInt(LIGHT_KEY, current - removed)
+                }
+            }
+            return removed
+        }
     }
 }

@@ -12,6 +12,7 @@ import net.neoforged.neoforge.client.gui.ConfigurationScreen
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent
+import net.neoforged.neoforge.client.event.EntityRenderersEvent
 import mejiroblight.runicwell.well.WellScreen
 import mejiroblight.runicwell.shadow.ShadowLanternScreen
 
@@ -32,6 +33,9 @@ class RunicWellClient(container: ModContainer, modEventBus: IEventBus) {
         modEventBus.addListener<RegisterMenuScreensEvent> { event ->
             event.register(RunicWell.WELL_MENU.get(), ::WellScreen)
             event.register(RunicWell.SHADOW_LANTERN_MENU.get(), ::ShadowLanternScreen)
+        }
+        modEventBus.addListener<EntityRenderersEvent.RegisterRenderers> { event ->
+            event.registerEntityRenderer(RunicWell.WELL_AMPHIBIAN.get(), ::WellAmphibianRenderer)
         }
     }
 

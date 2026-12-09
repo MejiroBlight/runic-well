@@ -75,6 +75,9 @@ object RunicWellStructure {
         NeoForge.EVENT_BUS.addListener<LevelTickEvent.Post>(::onLevelTick)
     }
 
+    fun fourthLayerCenter(candidate: MultiblockPattern.Candidate): BlockPos =
+        position(candidate, 3, 1, 1)
+
     private fun onLevelTick(event: LevelTickEvent.Post) {
         val level = event.level as? ServerLevel ?: return
         WellSavedData.get(level).all().forEach { well ->

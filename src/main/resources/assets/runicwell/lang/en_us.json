@@ -1,10 +1,11 @@
 {
-  "itemGroup.runicwell": "Runic Well Tab",
-  "block.runicwell.example_block": "Example Block",
+  "itemGroup.runicwell": "Runic Well",
   "block.runicwell.melting_shadow": "Melting Shadow",
-  "item.runicwell.example_item": "Example Item",
   "item.runicwell.melting_shadow_bucket": "Melting Shadow Bucket",
   "item.runicwell.shadow_banishing_lantern": "Shadow-Banishing Lantern",
+  "entity.runicwell.well_amphibian": "Well Amphibian",
+  "item.runicwell.well_amphibian_spawn_egg": "Well Amphibian Spawn Egg",
+  "block.runicwell.moss_seat": "Moss Seat",
 
   "runicwell.configuration.title": "Runic Well Configs",
   "runicwell.configuration.section.runicwell.common.toml": "Runic Well Configs",
@@ -15,10 +16,12 @@
   "runicwell.configuration.magicNumber": "Magic Number",
   "message.runicwell.well_not_in_end": "The Runic Well cannot be activated in the End.",
   "message.runicwell.well_occupied": "Clear all players and mobs from the Runic Well before activating it.",
+  "message.runicwell.dimension_unavailable": "The Well Bottom dimension is unavailable.",
+  "dimension.runicwell.well_bottom": "Ruins at the Bottom of the Well",
   "container.runicwell.well": "Runic Well",
   "container.runicwell.shadow_lantern": "Shadow-Banishing Lantern",
   "tooltip.runicwell.shadow_lantern.light": "Light: %s / %s",
-  "tooltip.runicwell.shadow_lantern.fuel": "Insert a configured light source",
+  "tooltip.runicwell.shadow_lantern.fuel": "Insert a light source",
   "jei.runicwell.category": "Runic Well",
-  "jei.runicwell.processing_time": "Processing time: %s seconds"
+  "jei.runicwell.processing_time": "Processing: %s seconds"
 }
