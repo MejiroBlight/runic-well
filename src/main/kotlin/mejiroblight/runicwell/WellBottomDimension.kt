@@ -6,21 +6,49 @@ import mejiroblight.runicwell.well.WellSavedData
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import net.minecraft.core.BlockPos
+import net.minecraft.core.HolderSet
+import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
+import net.minecraft.resources.ResourceKey
+import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.util.Mth
+import net.minecraft.world.entity.MobSpawnType
 import net.minecraft.world.InteractionResult
 import net.minecraft.world.effect.MobEffectInstance
 import net.minecraft.world.effect.MobEffects
-import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.ChunkPos
+import net.minecraft.world.level.LevelHeightAccessor
+import net.minecraft.world.level.biome.Biome
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.levelgen.GenerationStep
+import net.minecraft.world.level.levelgen.VerticalAnchor
+import net.minecraft.world.level.levelgen.FlatLevelSource
+import net.minecraft.world.level.levelgen.heightproviders.ConstantHeight
+import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings
+import net.minecraft.world.level.levelgen.structure.BoundingBox
+import net.minecraft.world.level.levelgen.structure.Structure
+import net.minecraft.world.level.levelgen.structure.StructureStart
+import net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool
+import net.minecraft.world.level.levelgen.structure.pools.alias.PoolAliasLookup
+import net.minecraft.world.level.levelgen.structure.structures.JigsawStructure
+import net.minecraft.world.level.levelgen.structure.TerrainAdjustment
+import net.minecraft.world.level.levelgen.structure.pools.DimensionPadding
+import net.minecraft.world.level.levelgen.structure.templatesystem.LiquidSettings
+import net.minecraft.world.level.WorldGenLevel
+import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.level.portal.DimensionTransition
 import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.common.NeoForge
 import net.neoforged.neoforge.event.RegisterCommandsEvent
+import net.neoforged.neoforge.event.entity.living.MobSpawnEvent
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent
 import net.neoforged.neoforge.event.tick.PlayerTickEvent
+import java.util.Optional
+import java.lang.reflect.Proxy
+import java.util.function.Predicate
 
 object WellBottomDimension {
     private const val FUEL_INTERVAL_TICKS = 20
@@ -33,12 +61,16 @@ object WellBottomDimension {
     private const val CAVE_RADIUS_Y = 14.0
     private const val CAVE_NOISE_SEED = 0x57454C4C424F5454L
     private const val WATER_SURFACE_Y = CAVE_MIN_Y + CAVE_HEIGHT / 3
-    private const val ROOM_RESET_RADIUS = CAVE_HALF_WIDTH + 8
+    private const val VILLAGE_JIGSAW_DEPTH = 6
+    private const val VILLAGE_JIGSAW_RADIUS = 32
+    private const val ROOM_RESET_RADIUS = VILLAGE_JIGSAW_RADIUS + 32
+    private const val VILLAGE_GENERATION_SEED = 40L
     private val arrival = Vec3(0.5, WATER_SURFACE_Y + 1.0, 0.5)
     fun register() {
         NeoForge.EVENT_BUS.addListener(::onPortalClick)
         NeoForge.EVENT_BUS.addListener(::onPlayerTick)
         NeoForge.EVENT_BUS.addListener(::registerCommands)
+        NeoForge.EVENT_BUS.addListener(::onMobSpawnPositionCheck)
     }
 
     fun registerCommands(event: RegisterCommandsEvent) {
@@ -122,6 +154,14 @@ object WellBottomDimension {
             if (player.getEffect(MobEffects.WITHER)?.let { it.amplifier >= 1 && it.duration > 40 } != true) {
                 player.addEffect(MobEffectInstance(MobEffects.WITHER, 60, 1, true, true))
             }
+        }
+    }
+
+    private fun onMobSpawnPositionCheck(event: MobSpawnEvent.PositionCheck) {
+        if (event.level.level.dimension() == RunicWell.WELL_BOTTOM_DIMENSION &&
+            event.spawnType == MobSpawnType.NATURAL
+        ) {
+            event.result = MobSpawnEvent.PositionCheck.Result.FAIL
         }
     }
 
@@ -211,8 +251,7 @@ object WellBottomDimension {
             }
         }
 
-        generateWoodenRoad(level)
-        generateVillageWell(level)
+        generateJigsawVillage(level)
         level.setDefaultSpawnPos(BlockPos(0, WATER_SURFACE_Y + 1, 0), 0.0f)
     }
 
@@ -235,54 +274,141 @@ object WellBottomDimension {
         y in CAVE_MIN_Y + 2..CAVE_MIN_Y + CAVE_HEIGHT - 3 &&
             caveNoise(x / 4.0, y / 3.0, z / 4.0) > MUD_PATCH_THRESHOLD
 
-    private fun generateWoodenRoad(level: ServerLevel) {
-        for (offset in -ROAD_HALF_LENGTH..ROAD_HALF_LENGTH) {
-            for (width in -ROAD_HALF_WIDTH..ROAD_HALF_WIDTH) {
-                val positions = listOf(
-                    BlockPos(offset, WATER_SURFACE_Y, width),
-                    BlockPos(width, WATER_SURFACE_Y, offset)
+    fun generateJigsawVillage(level: ServerLevel) {
+        val structureStart = createJigsawVillageStart(level)
+        val generator = level.chunkSource.generator
+        val caveHeightLevel = caveHeightWorldGenLevel(level)
+        val bounds = structureStart.boundingBox
+        for (chunkX in (bounds.minX() shr 4)..(bounds.maxX() shr 4)) {
+            for (chunkZ in (bounds.minZ() shr 4)..(bounds.maxZ() shr 4)) {
+                val chunk = ChunkPos(chunkX, chunkZ)
+                val chunkBounds = BoundingBox(
+                    chunk.minBlockX,
+                    MIN_WORLD_Y,
+                    chunk.minBlockZ,
+                    chunk.minBlockX + 15,
+                    MAX_WORLD_Y,
+                    chunk.minBlockZ + 15
                 )
-                for (pos in positions) {
-                    if (isInsideCave(pos)) {
-                        level.setBlock(pos, Blocks.SPRUCE_PLANKS.defaultBlockState(), Block.UPDATE_CLIENTS)
+                structureStart.placeInChunk(
+                    caveHeightLevel,
+                    level.structureManager(),
+                    generator,
+                    level.random,
+                    chunkBounds,
+                    chunk
+                )
+            }
+        }
+        restoreVillageBlocksOutsideCave(level, bounds)
+        clearRoadsAboveCave(level)
+    }
+
+    fun caveHeightWorldGenLevel(level: ServerLevel): WorldGenLevel =
+        Proxy.newProxyInstance(
+            WorldGenLevel::class.java.classLoader,
+            arrayOf(WorldGenLevel::class.java)
+        ) { _, method, args ->
+            if (method.name == "getHeight" &&
+                args?.size == 3 &&
+                args[0] is Heightmap.Types
+            ) {
+                WATER_SURFACE_Y
+            } else {
+                method.invoke(level, *(args ?: emptyArray()))
+            }
+        } as WorldGenLevel
+
+    fun clearRoadsAboveCave(level: ServerLevel) {
+        for (x in -ROOM_RESET_RADIUS..ROOM_RESET_RADIUS) {
+            for (z in -ROOM_RESET_RADIUS..ROOM_RESET_RADIUS) {
+                val pos = BlockPos(x, MAX_WORLD_Y, z)
+                if (!level.getBlockState(pos).`is`(Blocks.BEDROCK)) {
+                    level.setBlock(pos, Blocks.BEDROCK.defaultBlockState(), Block.UPDATE_CLIENTS)
+                }
+            }
+        }
+    }
+
+    fun restoreVillageBlocksOutsideCave(level: ServerLevel, bounds: BoundingBox) {
+        for (x in bounds.minX()..bounds.maxX()) {
+            for (y in bounds.minY()..bounds.maxY()) {
+                for (z in bounds.minZ()..bounds.maxZ()) {
+                    if (isInsideCave(x, y, z)) continue
+                    val pos = BlockPos(x, y, z)
+                    val restoredState = when {
+                        isWithinCaveShell(x, y, z) && isMudPatch(x, y, z) -> Blocks.MUD.defaultBlockState()
+                        isWithinCaveShell(x, y, z) -> Blocks.DEEPSLATE.defaultBlockState()
+                        else -> Blocks.BEDROCK.defaultBlockState()
+                    }
+                    if (level.getBlockState(pos) != restoredState) {
+                        level.setBlock(pos, restoredState, Block.UPDATE_CLIENTS)
                     }
                 }
             }
         }
     }
 
-    private fun generateVillageWell(level: ServerLevel) {
-        for (x in -WELL_RADIUS..WELL_RADIUS) {
-            for (z in -WELL_RADIUS..WELL_RADIUS) {
-                if (kotlin.math.abs(x) == WELL_RADIUS || kotlin.math.abs(z) == WELL_RADIUS) {
-                    level.setBlock(
-                        BlockPos(x, WATER_SURFACE_Y - 1, z),
-                        Blocks.COBBLESTONE.defaultBlockState(),
-                        Block.UPDATE_CLIENTS
-                    )
-                }
-            }
+    fun createJigsawVillageStart(
+        level: ServerLevel,
+        generationSeed: Long = VILLAGE_GENERATION_SEED
+    ): StructureStart {
+        val poolKey = ResourceKey.create(
+            Registries.TEMPLATE_POOL,
+            ResourceLocation.withDefaultNamespace("village/plains/town_centers")
+        )
+        val startPool = level.registryAccess().registryOrThrow(Registries.TEMPLATE_POOL).getHolderOrThrow(poolKey)
+        val structure = JigsawStructure(
+            Structure.StructureSettings(
+                HolderSet.direct(),
+                emptyMap(),
+                GenerationStep.Decoration.SURFACE_STRUCTURES,
+                TerrainAdjustment.NONE
+            ),
+            startPool,
+            Optional.empty(),
+            VILLAGE_JIGSAW_DEPTH,
+            ConstantHeight.of(VerticalAnchor.absolute(WATER_SURFACE_Y)),
+            true,
+            Optional.empty(),
+            VILLAGE_JIGSAW_RADIUS,
+            emptyList(),
+            DimensionPadding.ZERO,
+            LiquidSettings.IGNORE_WATERLOGGING
+        )
+        val generator = level.chunkSource.generator
+        val villageHeightSettings = FlatLevelGeneratorSettings(
+            Optional.empty(),
+            level.getBiome(BlockPos(0, WATER_SURFACE_Y, 0)),
+            emptyList()
+        )
+        repeat(WATER_SURFACE_Y) {
+            villageHeightSettings.layers.add(Blocks.STONE.defaultBlockState())
         }
-        for (x in listOf(-WELL_RADIUS, WELL_RADIUS)) {
-            for (z in listOf(-WELL_RADIUS, WELL_RADIUS)) {
-                for (y in WATER_SURFACE_Y + 1..WELL_ROOF_Y - 1) {
-                    level.setBlock(
-                        BlockPos(x, y, z),
-                        Blocks.COBBLESTONE_WALL.defaultBlockState(),
-                        Block.UPDATE_CLIENTS
-                    )
-                }
-            }
+        val villageGenerator = FlatLevelSource(villageHeightSettings)
+        val chunkPos = ChunkPos(0, 0)
+        val context = Structure.GenerationContext(
+            level.registryAccess(),
+            villageGenerator,
+            villageGenerator.biomeSource,
+            level.chunkSource.randomState(),
+            level.getStructureManager(),
+            generationSeed,
+            chunkPos,
+            LevelHeightAccessor.create(MIN_WORLD_Y, MAX_WORLD_Y + 1),
+            Predicate { true }
+        )
+        val generation = structure.findGenerationPoint(context).orElseThrow {
+            IllegalStateException("Unable to generate a Well Bottom jigsaw village from $poolKey")
         }
-        for (x in -WELL_RADIUS..WELL_RADIUS) {
-            for (z in -WELL_RADIUS..WELL_RADIUS) {
-                level.setBlock(
-                    BlockPos(x, WELL_ROOF_Y, z),
-                    Blocks.SPRUCE_SLAB.defaultBlockState(),
-                    Block.UPDATE_CLIENTS
-                )
-            }
+        val structureStart = StructureStart(structure, chunkPos, 0, generation.getPiecesBuilder().build())
+        check(structureStart.isValid()) { "Well Bottom jigsaw village generated no structure pieces" }
+        check(structureStart.pieces.all {
+            it.boundingBox.minY() >= MIN_WORLD_Y && it.boundingBox.maxY() <= MAX_WORLD_Y
+        }) {
+            "A Well Bottom jigsaw village piece is outside the configured world height"
         }
+        return structureStart
     }
 
     private fun isInsideCave(pos: BlockPos): Boolean = isInsideCave(pos.x, pos.y, pos.z)
@@ -342,8 +468,4 @@ object WellBottomDimension {
     private const val MAX_RANDOM_DOUBLE = 9007199254740992.0
     private const val SHELL_THICKNESS = 2
     private const val MUD_PATCH_THRESHOLD = 0.55
-    private const val ROAD_HALF_LENGTH = CAVE_HALF_WIDTH - 6
-    private const val ROAD_HALF_WIDTH = 1
-    private const val WELL_RADIUS = 2
-    private const val WELL_ROOF_Y = WATER_SURFACE_Y + 6
 }

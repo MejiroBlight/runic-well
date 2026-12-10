@@ -98,9 +98,7 @@ class MossSeatBlock(properties: BlockBehaviour.Properties) : BaseEntityBlock(pro
             WellAmphibian::class.java,
             AABB(pos).inflate(BAIT_ATTRACTION_RANGE)
         ).filter { it.isAlive }
-        if (amphibians.isNotEmpty()) {
-            amphibians[level.random.nextInt(amphibians.size)].interruptForMeal(pos)
-        }
+        amphibians.minByOrNull { it.distanceToSqr(pos.center) }?.forceHomeAt(pos)
     }
 
     private fun retrieveBait(level: Level, pos: BlockPos, player: Player, seat: MossSeatBlockEntity) {

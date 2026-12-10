@@ -17,44 +17,61 @@ import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.Items
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.material.FluidState
-import net.minecraft.world.level.block.TrapDoorBlock
-import net.minecraft.world.level.block.state.properties.BlockStateProperties
+import net.minecraft.world.level.block.Block
+import net.minecraft.world.level.block.FenceBlock
+import net.minecraft.world.level.block.FenceGateBlock
+import net.minecraft.world.level.block.IronBarsBlock
+import net.minecraft.world.level.block.WallBlock
+import net.minecraft.world.level.pathfinder.Path
 import net.minecraft.world.level.pathfinder.PathType
 import net.minecraft.world.phys.AABB
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.sounds.SoundSource
+import net.minecraft.world.level.gameevent.GameEvent
 
 class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl(type, level) {
-    private enum class TravelPhase {
-        STAYING_ON_LAND,
-        SEEKING_WATER,
-        STAYING_IN_WATER,
-        SEEKING_LAND
+    private enum class Habitat {
+        LAND,
+        WATER,
+        HOME
     }
 
     private enum class HabitatBehavior {
         RESTING,
         TURNING,
-        WANDERING
+        WANDERING,
+        FOLLOWING_PLAYER,
+        LOOKING_AT_PLAYER,
+        SWIMMING,
+        SURFACING
     }
 
-    private data class LandDestination(val position: BlockPos, val routineAnchor: BlockPos)
-
-    private var travelPhase: TravelPhase? = null
-    private var phaseTicksRemaining = 0
+    private var habitat: Habitat? = null
+    private var habitatTicksRemaining = 0
+    private var remainingHabitats = emptyList<Habitat>()
     private var nextDestinationSearch = 0
     private var pathTarget: BlockPos? = null
+    private var movementIntentTarget: BlockPos? = null
+    private var pathTargetTicksRemaining = 0
+    private var habitatTarget: BlockPos? = null
     private var landAnchor: BlockPos? = null
+    private var homeSeat: BlockPos? = null
+    private var forcedHomeSeat: BlockPos? = null
     private var habitatBehavior: HabitatBehavior? = null
     private var habitatBehaviorTicksRemaining = 0
-    private var wanderDelayTicks = 0
     private var turnTargetYaw: Float? = null
-    private var stayingAfterMeal = false
-    private var mealTarget: BlockPos? = null
-    private var openedTrapdoor: BlockPos? = null
+    private var openedFenceGate: BlockPos? = null
+    private var recoveryTarget: BlockPos? = null
+    private var recoveryTicksRemaining = 0
+    private var observedMovementTarget: BlockPos? = null
+    private var bestDistanceToMovementTarget = Double.POSITIVE_INFINITY
+    private var noProgressTicks = 0
+    private val temporarilyBlockedTargets = mutableMapOf<BlockPos, Int>()
 
     init {
-        setPathfindingMalus(PathType.TRAPDOOR, 0.0f)
+        goalSelector.availableGoals.toList().forEach { goalSelector.removeGoal(it.goal) }
+        targetSelector.availableGoals.toList().forEach { targetSelector.removeGoal(it.goal) }
+        setPathfindingMalus(PathType.FENCE, FENCE_PATH_BLOCK_MALUS)
         setPathfindingMalus(PathType.WATER, 0.0f)
         setPathfindingMalus(PathType.WATER_BORDER, 0.0f)
     }
@@ -81,248 +98,566 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
             !effectInstance.`is`(MobEffects.BLINDNESS) &&
             super.canBeAffected(effectInstance)
 
-    fun interruptForMeal(seat: BlockPos) {
-        mealTarget = seat.immutable()
+    fun forceHomeAt(seat: BlockPos) {
+        homeSeat = seat.immutable()
+        forcedHomeSeat = seat.immutable()
+        remainingHabitats = Habitat.entries.filter { it != Habitat.HOME }
+            .shuffled(kotlin.random.Random(random.nextLong()))
+        recoveryTarget = null
+        recoveryTicksRemaining = 0
+        temporarilyBlockedTargets.remove(seat)
+        enterHabitat(Habitat.HOME)
+        habitatTicksRemaining = randomInterval(BAIT_HOME_MIN_TICKS, BAIT_HOME_MAX_TICKS)
+        habitatBehavior = HabitatBehavior.RESTING
+        habitatBehaviorTicksRemaining = randomInterval(REST_MIN_TICKS, REST_MAX_TICKS)
         pathTarget = null
+        movementIntentTarget = null
         nextDestinationSearch = 0
+        resetMovementMonitor()
         navigation.stop()
+        (level() as? ServerLevel)
+            ?.takeIf { isNearHomeSeat(it, seat) }
+            ?.let { snapToHomeSeat(it, seat) }
     }
+
+    fun isAssignedHomeSeat(seat: BlockPos): Boolean =
+        habitat == Habitat.HOME && homeSeat == seat
+
+    fun isHomeAtSeat(seat: BlockPos): Boolean =
+        isAssignedHomeSeat(seat) &&
+            (level() as? ServerLevel)?.let { isAtHomeSeat(it, seat) } == true
+
+    fun homeDebugState(): String =
+        "habitat=$habitat, habitatTicks=$habitatTicksRemaining, homeSeat=$homeSeat, " +
+            "target=$pathTarget, movementIntent=$movementIntentTarget, " +
+            "navigation=${navigation.isInProgress}, navigationTarget=${navigation.targetPos}"
 
     override fun customServerAiStep() {
         val serverLevel = level() as? ServerLevel ?: return
-        val meal = mealTarget
-        if (meal != null) {
-            seekMeal(serverLevel, meal)
-            openTrapdoorOnPath(serverLevel)
+        tickBlockedTargets()
+        if (recoveryTarget != null) {
+            runStuckRecovery(serverLevel)
+            openFenceGateOnPath(serverLevel)
             return
         }
+        if (hasMovementStalled()) {
+            beginStuckRecovery(serverLevel)
+            recoveryTarget?.let { runStuckRecovery(serverLevel) }
+            openFenceGateOnPath(serverLevel)
+            return
+        }
+        abandonTimedOutPathTarget()
 
-        if (travelPhase == null) {
-            enterPhase(
-                if (isInSwimmableFluid()) TravelPhase.STAYING_IN_WATER else TravelPhase.STAYING_ON_LAND
-            )
+        if (homeSeat == null) {
+            homeSeat = findHomeSeat(serverLevel, blockPosition())
+        }
+        if (habitat == null) {
+            val initialCycle = Habitat.entries.shuffled(kotlin.random.Random(random.nextLong()))
+            remainingHabitats = initialCycle.drop(1)
+            enterHabitat(initialCycle.first())
+        }
+        if (--habitatTicksRemaining <= 0) {
+            if (remainingHabitats.isEmpty()) {
+                remainingHabitats = Habitat.entries.filter { it != habitat }
+                    .shuffled(kotlin.random.Random(random.nextLong()))
+            }
+            val next = remainingHabitats.first()
+            remainingHabitats = remainingHabitats.drop(1)
+            enterHabitat(next)
         }
 
-        when (travelPhase) {
-            TravelPhase.STAYING_ON_LAND -> {
-                if (isInSwimmableFluid()) {
-                    enterPhase(TravelPhase.STAYING_IN_WATER)
-                } else {
-                    if (!stayingAfterMeal) runHabitatRoutine(serverLevel, inWater = false)
-                    if (--phaseTicksRemaining <= 0) enterPhase(TravelPhase.SEEKING_WATER)
-                }
-            }
-            TravelPhase.SEEKING_WATER -> seekWater(serverLevel)
-            TravelPhase.STAYING_IN_WATER -> {
-                if (!isInSwimmableFluid() || --phaseTicksRemaining <= 0) {
-                    enterPhase(TravelPhase.SEEKING_LAND)
-                } else {
-                    runHabitatRoutine(serverLevel, inWater = true)
-                }
-            }
-            TravelPhase.SEEKING_LAND -> seekLand(serverLevel)
+        when (habitat) {
+            Habitat.LAND -> runLandHabitat(serverLevel)
+            Habitat.WATER -> runWaterHabitat(serverLevel)
+            Habitat.HOME -> runHomeHabitat(serverLevel)
             null -> Unit
         }
-        val isWandering = pathTarget != null && habitatBehavior == HabitatBehavior.WANDERING
-        if ((travelPhase == TravelPhase.STAYING_ON_LAND || travelPhase == TravelPhase.STAYING_IN_WATER) &&
-            !isWandering
-        ) {
-            navigation.stop()
-        }
-        openTrapdoorOnPath(serverLevel)
+        openFenceGateOnPath(serverLevel)
     }
 
-    private fun enterPhase(phase: TravelPhase) {
-        travelPhase = phase
-        phaseTicksRemaining = if (
-            phase == TravelPhase.STAYING_ON_LAND || phase == TravelPhase.STAYING_IN_WATER
-        ) {
-            MIN_STAY_TICKS + random.nextInt(MAX_STAY_TICKS - MIN_STAY_TICKS + 1)
-        } else {
-            0
+    private fun enterHabitat(next: Habitat) {
+        if (habitat == Habitat.HOME && next != Habitat.HOME) {
+            forcedHomeSeat = null
         }
+        habitat = next
+        habitatTicksRemaining = randomInterval(HABITAT_MIN_TICKS, HABITAT_MAX_TICKS)
         nextDestinationSearch = 0
         pathTarget = null
+        movementIntentTarget = null
+        habitatTarget = null
         navigation.stop()
-        when (phase) {
-            TravelPhase.STAYING_ON_LAND -> {
-                landAnchor = landAnchor ?: blockPosition()
-                startHabitatRoutine()
-                stayingAfterMeal = false
-            }
-            TravelPhase.SEEKING_WATER -> {
-                landAnchor = null
-                startHabitatRoutine()
-                stayingAfterMeal = false
-            }
-            TravelPhase.STAYING_IN_WATER -> {
-                startHabitatRoutine()
-            }
-            TravelPhase.SEEKING_LAND -> startHabitatRoutine()
-        }
+        landAnchor = if (next == Habitat.LAND && !isInSwimmableFluid()) blockPosition() else null
+        startHabitatRoutine()
     }
 
-    private fun seekWater(level: ServerLevel) {
-        if (isInSwimmableFluid()) {
-            enterPhase(TravelPhase.STAYING_IN_WATER)
-            return
-        }
-
-        val target = pathTarget
-        if (target != null && !navigation.isInProgress) {
-            if (isNear(target)) {
-                pathTarget = null
-                nextDestinationSearch = DESTINATION_RETRY_TICKS
-            } else {
-                moveTo(target, WATER_TRAVEL_SPEED)
+    private fun runLandHabitat(level: ServerLevel) {
+        if (!isLandable(level, blockPosition())) {
+            val target = habitatTarget ?: findReachableShore(level, blockPosition())?.also {
+                habitatTarget = it
             }
+            if (target == null) {
+                retryDestinationSearch()
+                return
+            }
+            if (!moveToward(target, LAND_TRAVEL_SPEED)) return
+            landAnchor = target
+        } else if (landAnchor == null) {
+            landAnchor = blockPosition()
         }
-        if (pathTarget != null) return
-        if (nextDestinationSearch > 0) {
-            nextDestinationSearch--
-            return
-        }
-
-        val destination = findReachableWater(level, blockPosition())
-        if (destination == null) {
-            nextDestinationSearch = DESTINATION_RETRY_TICKS
-            return
-        }
-        moveTo(destination, WATER_TRAVEL_SPEED)
+        runHabitatRoutine(level, Habitat.LAND)
     }
 
-    private fun seekLand(level: ServerLevel) {
-        val target = pathTarget
-        if (!isInSwimmableFluid() && target != null && isNear(target)) {
-            enterPhase(TravelPhase.STAYING_ON_LAND)
-            return
-        }
-        if (target != null && !navigation.isInProgress) {
-            if (isNear(target)) {
-                pathTarget = null
-                nextDestinationSearch = DESTINATION_RETRY_TICKS
-            } else {
-                moveTo(target, LAND_TRAVEL_SPEED)
+    private fun runWaterHabitat(level: ServerLevel) {
+        if (!isInSwimmableFluid()) {
+            val target = habitatTarget ?: findReachableWater(level, blockPosition())?.also {
+                habitatTarget = it
             }
-        }
-        if (pathTarget != null) return
-        if (nextDestinationSearch > 0) {
-            nextDestinationSearch--
+            if (target == null) {
+                retryDestinationSearch()
+                return
+            }
+            moveToward(target, WATER_TRAVEL_SPEED)
             return
         }
-
-        val destination = findLandDestination(level, blockPosition())
-        if (destination == null) {
-            nextDestinationSearch = DESTINATION_RETRY_TICKS
-            return
-        }
-        landAnchor = destination.routineAnchor
-        moveTo(destination.position, LAND_TRAVEL_SPEED)
+        habitatTarget = null
+        runHabitatRoutine(level, Habitat.WATER)
     }
 
-    private fun seekMeal(level: ServerLevel, seat: BlockPos) {
-        val seatEntity = level.getBlockEntity(seat) as? MossSeatBlockEntity
-        if (seatEntity?.hasBait != true) {
-            mealTarget = null
-            enterPhase(if (isInSwimmableFluid()) TravelPhase.STAYING_IN_WATER else TravelPhase.STAYING_ON_LAND)
-            return
-        }
-
-        val target = pathTarget
-        if (!isInSwimmableFluid() && target != null && isNear(target)) {
-            val eaten = seatEntity.takeBait()
-            mealTarget = null
-            if (!eaten.isEmpty) {
-                level.playSound(null, blockPosition(), SoundEvents.GENERIC_EAT, SoundSource.NEUTRAL, 1.0f, 1.0f)
-                landAnchor = seat
-                enterPhase(TravelPhase.STAYING_ON_LAND)
-                phaseTicksRemaining = MEAL_STAY_TICKS
-                stayingAfterMeal = true
-            } else {
-                enterPhase(TravelPhase.STAYING_ON_LAND)
+    private fun runHomeHabitat(level: ServerLevel) {
+        val forcedSeat = forcedHomeSeat
+        val seat = if (forcedSeat != null) {
+            forcedSeat.takeIf {
+                level.getBlockState(it).`is`(RunicWell.MOSS_SEAT.get())
+            } ?: run {
+                forcedHomeSeat = null
+                homeSeat = null
+                enterHabitat(Habitat.LAND)
+                return
             }
+        } else {
+            homeSeat?.takeIf {
+                level.getBlockState(it).`is`(RunicWell.MOSS_SEAT.get())
+            } ?: findHomeSeat(level, blockPosition())?.also { homeSeat = it }
+        }
+        if (seat == null) {
+            remainingHabitats = emptyList()
+            enterHabitat(Habitat.LAND)
             return
         }
-        if (target != null && navigation.isInProgress) return
-        if (nextDestinationSearch > 0) {
-            nextDestinationSearch--
+        if (isNearHomeSeat(level, seat)) {
+            snapToHomeSeat(level, seat)
+            navigation.stop()
+            pathTarget = null
+            movementIntentTarget = null
+            habitatTarget = null
+            consumeBaitAtHomeSeat(level, seat)
+            runHabitatRoutine(level, Habitat.HOME)
             return
         }
+        if (!isLandable(level, blockPosition())) {
+            val shore = habitatTarget ?: findReachableShore(level, blockPosition())?.also {
+                habitatTarget = it
+            }
+            if (shore == null) {
+                retryDestinationSearch()
+                return
+            }
+            moveToward(shore, LAND_TRAVEL_SPEED)
+            return
+        }
+        habitatTarget = null
+        val approach = findHomeApproach(level, seat)
+        if (approach == null) return
+        if (blockPosition() != approach && !moveToward(approach, LAND_TRAVEL_SPEED)) return
+        snapToHomeSeat(level, seat)
+        landAnchor = seat
+        runHabitatRoutine(level, Habitat.HOME)
+    }
 
-        val destination = findHomeDestination(level, seat)
-        if (destination == null) {
-            nextDestinationSearch = DESTINATION_RETRY_TICKS
-            return
-        }
-        moveTo(destination, LAND_TRAVEL_SPEED)
+    private fun isNearHomeSeat(level: ServerLevel, seat: BlockPos): Boolean {
+        val seatState = level.getBlockState(seat)
+        if (!seatState.`is`(RunicWell.MOSS_SEAT.get())) return false
+        val horizontalDistanceSquared =
+            (x - (seat.x + 0.5)) * (x - (seat.x + 0.5)) +
+                (z - (seat.z + 0.5)) * (z - (seat.z + 0.5))
+        return horizontalDistanceSquared <= HOME_SEAT_SNAP_DISTANCE_SQUARED &&
+            y >= seat.y - HOME_SEAT_VERTICAL_SNAP_RANGE &&
+            y <= seat.y + 1.0 + HOME_SEAT_VERTICAL_SNAP_RANGE
+    }
+
+    private fun snapToHomeSeat(level: ServerLevel, seat: BlockPos) {
+        navigation.stop()
+        val surfaceY = seat.y + level.getBlockState(seat)
+            .getCollisionShape(level, seat)
+            .max(Direction.Axis.Y)
+        setPos(seat.x + 0.5, surfaceY, seat.z + 0.5)
+        pathTarget = null
+        movementIntentTarget = null
+        pathTargetTicksRemaining = 0
+        resetMovementMonitor()
+    }
+
+    private fun consumeBaitAtHomeSeat(level: ServerLevel, seat: BlockPos) {
+        if (forcedHomeSeat != seat) return
+        val seatEntity = level.getBlockEntity(seat) as? MossSeatBlockEntity ?: return
+        if (seatEntity.takeBait().isEmpty) return
+        level.playSound(
+            null,
+            this,
+            SoundEvents.GENERIC_EAT,
+            SoundSource.NEUTRAL,
+            1.0f,
+            0.8f + random.nextFloat() * 0.4f
+        )
+        habitatTicksRemaining = randomInterval(BAIT_HOME_MIN_TICKS, BAIT_HOME_MAX_TICKS)
+        habitatBehavior = HabitatBehavior.RESTING
+        habitatBehaviorTicksRemaining = randomInterval(REST_MIN_TICKS, REST_MAX_TICKS)
+    }
+
+    private fun findHomeApproach(level: ServerLevel, seat: BlockPos): BlockPos? {
+        val candidates = HORIZONTAL_DIRECTIONS.asSequence()
+            .map(seat::relative)
+            .filter { isLandable(level, it) }
+            .sortedBy { it.distSqr(blockPosition()) }
+            .toList()
+        return candidates.firstOrNull { createFenceAvoidingPath(level, it)?.canReach() == true }
+            ?: candidates.firstOrNull { createFenceAvoidingPath(level, it) != null }
+    }
+
+    private fun isAtHomeSeat(level: ServerLevel, seat: BlockPos): Boolean {
+        val seatState = level.getBlockState(seat)
+        if (!seatState.`is`(RunicWell.MOSS_SEAT.get())) return false
+        val surfaceY = seat.y + seatState.getCollisionShape(level, seat).max(Direction.Axis.Y)
+        return kotlin.math.abs(x - (seat.x + 0.5)) <= HOME_SEAT_HORIZONTAL_TOLERANCE &&
+            kotlin.math.abs(z - (seat.z + 0.5)) <= HOME_SEAT_HORIZONTAL_TOLERANCE &&
+            kotlin.math.abs(y - surfaceY) <= HOME_SEAT_VERTICAL_TOLERANCE
     }
 
     private fun startHabitatRoutine() {
         habitatBehavior = null
         habitatBehaviorTicksRemaining = 0
-        wanderDelayTicks = 0
         turnTargetYaw = null
     }
 
-    private fun runHabitatRoutine(level: ServerLevel, inWater: Boolean) {
-        val target = pathTarget
-        if (target != null) {
-            if (navigation.isInProgress) return
+    private fun runHabitatRoutine(level: ServerLevel, currentHabitat: Habitat) {
+        if (habitatBehaviorTicksRemaining <= 0 || habitatBehavior == null) {
+            navigation.stop()
             pathTarget = null
-            habitatBehaviorTicksRemaining = 0
+            movementIntentTarget = null
+            chooseHabitatBehavior(currentHabitat)
         }
-
-        if (habitatBehaviorTicksRemaining <= 0) chooseHabitatBehavior()
         when (habitatBehavior) {
             HabitatBehavior.RESTING -> navigation.stop()
             HabitatBehavior.TURNING -> {
                 navigation.stop()
                 turnInPlace()
             }
-            HabitatBehavior.WANDERING -> {
-                if (wanderDelayTicks > 0) {
-                    wanderDelayTicks--
-                } else {
-                    val destination = if (inWater) {
-                        findRandomReachableWater(level, blockPosition())
-                    } else {
-                        findReachableLandWanderTarget(level, landAnchor ?: blockPosition())
-                    }
-                    if (destination == null) {
-                        habitatBehaviorTicksRemaining = 0
-                    } else {
-                        moveTo(destination, if (inWater) WATER_TRAVEL_SPEED else LAND_TRAVEL_SPEED)
-                    }
-                }
+            HabitatBehavior.LOOKING_AT_PLAYER -> {
+                navigation.stop()
+                lookAtNearbyPlayer(level)
             }
+            HabitatBehavior.FOLLOWING_PLAYER -> followNearbyPlayer(level)
+            HabitatBehavior.WANDERING,
+            HabitatBehavior.SWIMMING,
+            HabitatBehavior.SURFACING -> runMovementBehavior(level, currentHabitat)
             null -> Unit
         }
         habitatBehaviorTicksRemaining--
     }
 
-    private fun chooseHabitatBehavior() {
-        val previous = habitatBehavior
-        val choices = HabitatBehavior.entries
-            .filter { it != previous }
-            .flatMap { behavior ->
-                if (behavior == HabitatBehavior.RESTING) listOf(behavior, behavior) else listOf(behavior)
-            }
+    private fun runMovementBehavior(level: ServerLevel, currentHabitat: Habitat) {
+        val target = pathTarget
+        if (target != null) {
+            if (navigation.isInProgress) return
+            pathTarget = null
+            movementIntentTarget = null
+            habitatBehaviorTicksRemaining = 0
+            return
+        }
+
+        val destination = when (habitatBehavior) {
+            HabitatBehavior.WANDERING -> findReachableLandWanderTarget(
+                level,
+                if (currentHabitat == Habitat.HOME) homeSeat ?: blockPosition() else landAnchor ?: blockPosition()
+            )
+            HabitatBehavior.SWIMMING -> findRandomReachableWater(level, blockPosition())
+            HabitatBehavior.SURFACING -> findReachableSurfaceWater(level, blockPosition())
+            else -> null
+        }
+        if (destination == null) {
+            habitatBehaviorTicksRemaining = 0
+            return
+        }
+        moveTo(destination, if (currentHabitat == Habitat.WATER) WATER_TRAVEL_SPEED else LAND_TRAVEL_SPEED)
+        if (pathTarget == null) habitatBehaviorTicksRemaining = 0
+    }
+
+    private fun followNearbyPlayer(level: ServerLevel) {
+        val player = nearbyPlayer(level)
+        if (player == null) {
+            navigation.stop()
+            movementIntentTarget = null
+            return
+        }
+        lookControl.setLookAt(player, 10.0f, maxHeadXRot.toFloat())
+        if (distanceToSqr(player) <= FOLLOW_STOP_DISTANCE_SQUARED) {
+            navigation.stop()
+            pathTarget = null
+            movementIntentTarget = null
+        } else {
+            val target = player.blockPosition()
+            if (pathTarget != target || !navigation.isInProgress) moveTo(target, LAND_TRAVEL_SPEED)
+        }
+    }
+
+    private fun lookAtNearbyPlayer(level: ServerLevel) {
+        val player = nearbyPlayer(level)
+        if (player != null) {
+            lookControl.setLookAt(player, 10.0f, maxHeadXRot.toFloat())
+        }
+    }
+
+    private fun nearbyPlayer(level: ServerLevel): Player? =
+        level.getEntitiesOfClass(Player::class.java, boundingBox.inflate(PLAYER_SEARCH_RADIUS))
+            .asSequence()
+            .filter { it.isAlive && !it.isSpectator }
+            .minByOrNull { distanceToSqr(it) }
+
+    private fun chooseHabitatBehavior(currentHabitat: Habitat) {
+        val choices = when (currentHabitat) {
+            Habitat.LAND -> listOf(
+                HabitatBehavior.WANDERING,
+                HabitatBehavior.RESTING,
+                HabitatBehavior.TURNING,
+                HabitatBehavior.FOLLOWING_PLAYER,
+                HabitatBehavior.LOOKING_AT_PLAYER
+            )
+            Habitat.WATER -> listOf(
+                HabitatBehavior.SWIMMING,
+                HabitatBehavior.RESTING,
+                HabitatBehavior.SURFACING
+            )
+            Habitat.HOME -> listOf(
+                HabitatBehavior.RESTING,
+                HabitatBehavior.TURNING,
+                HabitatBehavior.LOOKING_AT_PLAYER
+            )
+        }
         val behavior = choices[random.nextInt(choices.size)]
         habitatBehavior = behavior
         habitatBehaviorTicksRemaining = when (behavior) {
-            HabitatBehavior.RESTING ->
-                randomInterval(REST_MIN_TICKS, REST_MAX_TICKS)
-            HabitatBehavior.TURNING ->
-                randomInterval(TURN_MIN_TICKS, TURN_MAX_TICKS)
-            HabitatBehavior.WANDERING ->
-                randomInterval(WANDER_MIN_TICKS, WANDER_MAX_TICKS)
-        }
-        wanderDelayTicks = if (behavior == HabitatBehavior.WANDERING) {
-            randomInterval(WANDER_DELAY_MIN_TICKS, WANDER_DELAY_MAX_TICKS)
-        } else {
-            0
+            HabitatBehavior.RESTING -> randomInterval(REST_MIN_TICKS, REST_MAX_TICKS)
+            HabitatBehavior.TURNING -> randomInterval(TURN_MIN_TICKS, TURN_MAX_TICKS)
+            HabitatBehavior.WANDERING,
+            HabitatBehavior.SWIMMING,
+            HabitatBehavior.SURFACING,
+            HabitatBehavior.FOLLOWING_PLAYER,
+            HabitatBehavior.LOOKING_AT_PLAYER -> randomInterval(WANDER_MIN_TICKS, WANDER_MAX_TICKS)
         }
         turnTargetYaw = if (behavior == HabitatBehavior.TURNING) random.nextFloat() * 360.0f else null
+    }
+
+    private fun moveToward(destination: BlockPos, speed: Double): Boolean {
+        if (isNear(destination)) {
+            pathTarget = null
+            movementIntentTarget = null
+            nextDestinationSearch = 0
+            navigation.stop()
+            return true
+        }
+        if (nextDestinationSearch > 0) {
+            nextDestinationSearch--
+            return false
+        }
+        if (pathTarget != destination || !navigation.isInProgress) {
+            moveTo(destination, speed)
+        }
+        return false
+    }
+
+    private fun retryDestinationSearch() {
+        if (nextDestinationSearch <= 0) {
+            nextDestinationSearch = DESTINATION_RETRY_TICKS
+        } else {
+            nextDestinationSearch--
+        }
+    }
+
+    private fun abandonTimedOutPathTarget() {
+        val target = pathTarget ?: return
+        if (isNear(target)) return
+
+        pathTargetTicksRemaining--
+        if (pathTargetTicksRemaining > 0) return
+
+        navigation.stop()
+        pathTarget = null
+        movementIntentTarget = null
+        pathTargetTicksRemaining = 0
+        nextDestinationSearch = 0
+        when {
+            habitat == Habitat.HOME -> nextDestinationSearch = DESTINATION_RETRY_TICKS
+            habitatTarget != null -> habitatTicksRemaining = 1
+            else -> habitatBehaviorTicksRemaining = 0
+        }
+    }
+
+    private fun hasMovementStalled(): Boolean {
+        val target = movementIntentTarget ?: pathTarget
+        if (target == null || isNear(target)) {
+            resetMovementMonitor()
+            return false
+        }
+
+        if (observedMovementTarget != target) {
+            observedMovementTarget = target
+            bestDistanceToMovementTarget = distanceToMovementTarget(target)
+            noProgressTicks = 0
+            return false
+        }
+
+        val currentDistance = distanceToMovementTarget(target)
+        if (currentDistance <= bestDistanceToMovementTarget - STUCK_DISTANCE_PROGRESS_SQUARED) {
+            bestDistanceToMovementTarget = currentDistance
+            noProgressTicks = 0
+            return false
+        }
+
+        noProgressTicks++
+        return noProgressTicks >= STUCK_MOVEMENT_TICKS
+    }
+
+    private fun beginStuckRecovery(level: ServerLevel) {
+        val blockedTarget = movementIntentTarget ?: pathTarget
+        val shouldLeaveCurrentHabitat = habitatTarget != null
+
+        navigation.stop()
+        pathTarget = null
+        movementIntentTarget = null
+        pathTargetTicksRemaining = 0
+        nextDestinationSearch = 0
+        habitatTarget = null
+        blockedTarget?.let {
+            temporarilyBlockedTargets[it.immutable()] = BLOCKED_TARGET_COOLDOWN_TICKS
+        }
+        if (shouldLeaveCurrentHabitat && habitat != null) {
+            remainingHabitats = emptyList()
+            habitatTicksRemaining = 1
+        } else {
+            habitatBehaviorTicksRemaining = 0
+        }
+        resetMovementMonitor()
+
+        val escape = findStuckEscapeTarget(level, blockedTarget)
+        if (escape == null) {
+            val yaw = blockedTarget?.let(::yawAwayFrom) ?: random.nextFloat() * 360.0f
+            setYaw(yaw)
+            habitatBehavior = HabitatBehavior.TURNING
+            habitatBehaviorTicksRemaining = TURN_MIN_TICKS
+            turnTargetYaw = yaw
+            return
+        }
+
+        recoveryTarget = escape
+        recoveryTicksRemaining = STUCK_RECOVERY_TICKS
+        faceToward(escape)
+    }
+
+    private fun runStuckRecovery(level: ServerLevel) {
+        val target = recoveryTarget ?: return
+        if (isNear(target) || recoveryTicksRemaining-- <= 0) {
+            navigation.stop()
+            recoveryTarget = null
+            recoveryTicksRemaining = 0
+            pathTarget = null
+            movementIntentTarget = null
+            pathTargetTicksRemaining = 0
+            nextDestinationSearch = 0
+            habitatBehaviorTicksRemaining = 0
+            resetMovementMonitor()
+            return
+        }
+
+        if (nextDestinationSearch > 0) {
+            nextDestinationSearch--
+        } else if (pathTarget != target || !navigation.isInProgress) {
+            moveTo(target, if (isInSwimmableFluid()) WATER_TRAVEL_SPEED else LAND_TRAVEL_SPEED)
+        }
+    }
+
+    private fun findStuckEscapeTarget(level: ServerLevel, blockedTarget: BlockPos?): BlockPos? {
+        val origin = blockPosition()
+        val awayX = blockedTarget?.let { origin.x - it.x }?.toDouble() ?: 0.0
+        val awayZ = blockedTarget?.let { origin.z - it.z }?.toDouble() ?: 0.0
+        val candidates = buildList {
+            for (distance in 1..2) {
+                for (direction in HORIZONTAL_DIRECTIONS) {
+                    for (verticalOffset in -1..1) {
+                        val candidate = origin.relative(direction, distance).offset(0, verticalOffset, 0)
+                        val valid = if (isInSwimmableFluid()) {
+                            isSwimmableFluid(level.getFluidState(candidate)) &&
+                                isCollisionFreeAt(level, candidate)
+                        } else {
+                            isLandable(level, candidate)
+                        }
+                        if (valid) add(candidate)
+                    }
+                }
+            }
+        }.sortedWith(
+            compareByDescending<BlockPos> {
+                (it.x - origin.x) * awayX + (it.z - origin.z) * awayZ
+            }.thenBy { it.distSqr(origin) }
+        )
+
+        return candidates.firstOrNull { createFenceAvoidingPath(level, it) != null }
+    }
+
+    private fun distanceToMovementTarget(target: BlockPos): Double {
+        val dx = x - (target.x + 0.5)
+        val dy = y - target.y
+        val dz = z - (target.z + 0.5)
+        return dx * dx + dy * dy + dz * dz
+    }
+
+    private fun tickBlockedTargets() {
+        val iterator = temporarilyBlockedTargets.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value <= 1) {
+                iterator.remove()
+            } else {
+                entry.setValue(entry.value - 1)
+            }
+        }
+    }
+
+    private fun faceToward(pos: BlockPos) {
+        val dx = pos.x + 0.5 - x
+        val dz = pos.z + 0.5 - z
+        setYaw(Mth.wrapDegrees(
+            (kotlin.math.atan2(dz, dx) * 180.0 / Math.PI - 90.0).toFloat()
+        ))
+    }
+
+    private fun setYaw(yaw: Float) {
+        yRot = Mth.wrapDegrees(yaw)
+        yBodyRot = yRot
+        yHeadRot = yRot
+    }
+
+    private fun yawAwayFrom(pos: BlockPos): Float {
+        val dx = x - (pos.x + 0.5)
+        val dz = z - (pos.z + 0.5)
+        return Mth.wrapDegrees(
+            (kotlin.math.atan2(dz, dx) * 180.0 / Math.PI - 90.0).toFloat()
+        )
+    }
+
+    private fun resetMovementMonitor() {
+        observedMovementTarget = null
+        bestDistanceToMovementTarget = Double.POSITIVE_INFINITY
+        noProgressTicks = 0
     }
 
     private fun turnInPlace() {
@@ -339,63 +674,96 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
     }
 
     private fun moveTo(destination: BlockPos, speed: Double) {
-        val path = navigation.createPath(destination, 0)
-        if (path?.canReach() != true) {
+        val level = level() as? ServerLevel ?: return
+        if (isTemporarilyBlocked(destination)) {
+            navigation.stop()
+            pathTarget = null
+            movementIntentTarget = null
+            nextDestinationSearch = DESTINATION_RETRY_TICKS
+            resetMovementMonitor()
+            return
+        }
+        movementIntentTarget = destination
+        openFenceGateToward(level, destination)
+        val path = createFenceAvoidingPath(level, destination)
+        if (path == null) {
             pathTarget = null
             nextDestinationSearch = DESTINATION_RETRY_TICKS
             navigation.stop()
             return
         }
-        navigation.moveTo(
-            destination.x + 0.5,
-            destination.y.toDouble(),
-            destination.z + 0.5,
-            speed
-        )
+        if (!navigation.moveTo(path, speed)) {
+            pathTarget = null
+            nextDestinationSearch = DESTINATION_RETRY_TICKS
+            return
+        }
+        if (pathTarget != destination) {
+            pathTargetTicksRemaining = PATH_TARGET_TIMEOUT_TICKS
+        }
         pathTarget = destination
     }
 
+    private fun createFenceAvoidingPath(level: ServerLevel, destination: BlockPos): Path? {
+        if (isTemporarilyBlocked(destination) || isForbiddenPathBlock(level, destination)) return null
+        return navigation.createPath(destination, 0)
+            ?.takeIf { hasNoFenceCollisions(level, it) }
+    }
+
+    private fun hasNoFenceCollisions(level: ServerLevel, path: Path): Boolean {
+        for (index in path.nextNodeIndex until path.nodeCount) {
+            val nodePos = path.getNodePos(index)
+            if (index == path.nextNodeIndex && nodePos == blockPosition()) continue
+            if (isTemporarilyBlocked(nodePos)) return false
+            if (isForbiddenPathBlock(level, nodePos)) return false
+            if (!isCollisionFreeAt(level, nodePos)) return false
+        }
+        return true
+    }
+
+    private fun isForbiddenPathBlock(level: Level, pos: BlockPos): Boolean {
+        val state = level.getBlockState(pos)
+        return state.block is FenceBlock ||
+            state.block is IronBarsBlock ||
+            state.block is WallBlock ||
+            (state.block is FenceGateBlock && !state.getValue(FenceGateBlock.OPEN))
+    }
+
+    private fun isTemporarilyBlocked(pos: BlockPos): Boolean =
+        temporarilyBlockedTargets.keys.any { it.distSqr(pos) <= BLOCKED_TARGET_RADIUS_SQUARED }
+
     private fun isNear(pos: BlockPos): Boolean =
-        blockPosition().distSqr(pos) <= DESTINATION_ARRIVAL_DISTANCE_SQUARED
+        blockPosition().distSqr(pos) <= DESTINATION_ARRIVAL_DISTANCE_SQUARED &&
+            isCollisionFreeAt(level(), pos)
 
     private fun findReachableWater(level: ServerLevel, origin: BlockPos): BlockPos? =
         nearbyFluidPositions(level, origin)
             .sortedBy { it.distSqr(origin) }
             .take(MAX_PATH_CANDIDATES)
-            .firstOrNull { navigation.createPath(it, 0)?.canReach() == true }
+            .let { candidates -> findPathTarget(candidates) ?: candidates.firstOrNull() }
 
-    private fun findLandDestination(level: ServerLevel, origin: BlockPos): LandDestination? {
-        if (random.nextBoolean()) {
-            val homeCandidates = buildList {
-                for (x in origin.x - HOME_SEARCH_RADIUS..origin.x + HOME_SEARCH_RADIUS) {
-                    for (y in origin.y - HOME_VERTICAL_SEARCH_RADIUS..origin.y + HOME_VERTICAL_SEARCH_RADIUS) {
-                        for (z in origin.z - HOME_SEARCH_RADIUS..origin.z + HOME_SEARCH_RADIUS) {
-                            val pos = BlockPos(x, y, z)
-                            if (origin.distSqr(pos) <= HOME_SEARCH_RADIUS_SQUARED &&
-                                level.hasChunkAt(pos) &&
-                                level.getBlockState(pos).`is`(RunicWell.MOSS_SEAT.get()) &&
-                                !isSeatOccupied(level, pos)
-                            ) {
-                                add(pos)
-                            }
+    private fun findHomeSeat(level: ServerLevel, origin: BlockPos): BlockPos? {
+        val candidates = buildList {
+            for (x in origin.x - HOME_SEARCH_RADIUS..origin.x + HOME_SEARCH_RADIUS) {
+                for (y in origin.y - HOME_VERTICAL_SEARCH_RADIUS..origin.y + HOME_VERTICAL_SEARCH_RADIUS) {
+                    for (z in origin.z - HOME_SEARCH_RADIUS..origin.z + HOME_SEARCH_RADIUS) {
+                        val pos = BlockPos(x, y, z)
+                        if (origin.distSqr(pos) <= HOME_SEARCH_RADIUS_SQUARED &&
+                            level.hasChunkAt(pos) &&
+                            level.getBlockState(pos).`is`(RunicWell.MOSS_SEAT.get()) &&
+                            !isSeatOccupied(level, pos) &&
+                            isLandable(level, pos.above())
+                        ) {
+                            add(pos)
                         }
                     }
                 }
             }
-            for (seat in homeCandidates.sortedBy { it.distSqr(origin) }.take(MAX_PATH_CANDIDATES)) {
-                val destination = findHomeDestination(level, seat) ?: continue
-                return LandDestination(destination, seat)
-            }
-        }
-
-        val shore = findReachableShore(level, origin) ?: return null
-        return LandDestination(shore, shore)
+        }.sortedBy { it.distSqr(origin) }
+            .take(MAX_PATH_CANDIDATES)
+        return candidates.firstOrNull { navigation.createPath(it.above(), 0)?.canReach() == true }
+            ?: candidates.firstOrNull { navigation.createPath(it.above(), 0) != null }
+            ?: candidates.firstOrNull()
     }
-
-    private fun findHomeDestination(level: ServerLevel, pos: BlockPos): BlockPos? =
-        HORIZONTAL_DIRECTIONS.asSequence()
-            .map(pos::relative)
-            .firstOrNull { isLandable(level, it) && navigation.createPath(it, 0)?.canReach() == true }
 
     private fun isSeatOccupied(level: ServerLevel, pos: BlockPos): Boolean =
         level.getEntitiesOfClass(WellAmphibian::class.java, AABB(pos).inflate(SEAT_OCCUPANCY_RADIUS))
@@ -415,7 +783,8 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
             .filter { isLandable(level, it) }
             .sortedBy { it.distSqr(origin) }
             .take(MAX_PATH_CANDIDATES)
-            .firstOrNull { navigation.createPath(it, 0)?.canReach() == true }
+            .toList()
+            .let(::findPathTarget)
     }
 
     private fun findReachableLandWanderTarget(level: ServerLevel, anchor: BlockPos): BlockPos? {
@@ -433,17 +802,28 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
                 }
             }
         }
-        return candidates.shuffled(kotlin.random.Random(random.nextLong()))
+        return findPathTarget(candidates.shuffled(kotlin.random.Random(random.nextLong()))
             .take(MAX_PATH_CANDIDATES)
-            .firstOrNull { navigation.createPath(it, 0)?.canReach() == true }
+            .toList())
     }
 
     private fun findRandomReachableWater(level: ServerLevel, origin: BlockPos): BlockPos? =
-        nearbyFluidPositions(level, origin)
+        findPathTarget(nearbyFluidPositions(level, origin)
             .filter { it.distSqr(origin) > 0.0 && it.distSqr(origin) <= WATER_WANDER_RADIUS_SQUARED }
             .shuffled(kotlin.random.Random(random.nextLong()))
             .take(MAX_PATH_CANDIDATES)
-            .firstOrNull { navigation.createPath(it, 0)?.canReach() == true }
+            )
+
+    private fun findReachableSurfaceWater(level: ServerLevel, origin: BlockPos): BlockPos? =
+        findPathTarget(nearbyFluidPositions(level, origin)
+            .filter { level.getFluidState(it.above()).isEmpty }
+            .sortedBy { it.distSqr(origin) }
+            .take(MAX_PATH_CANDIDATES)
+            )
+
+    private fun findPathTarget(candidates: List<BlockPos>): BlockPos? =
+        candidates.firstOrNull { navigation.createPath(it, 0)?.canReach() == true }
+            ?: candidates.firstOrNull { navigation.createPath(it, 0) != null }
 
     private fun nearbyFluidPositions(level: ServerLevel, origin: BlockPos): List<BlockPos> =
         buildList {
@@ -464,46 +844,117 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
 
     private fun isLandable(level: ServerLevel, pos: BlockPos): Boolean {
         val state = level.getBlockState(pos)
-        if (!state.fluidState.isEmpty || !state.getCollisionShape(level, pos).isEmpty) return false
-        return !level.getBlockState(pos.below()).getCollisionShape(level, pos.below()).isEmpty
+        if (state.block is FenceBlock || state.block is IronBarsBlock ||
+            !state.fluidState.isEmpty || !state.getCollisionShape(level, pos).isEmpty
+        ) return false
+        if (level.getBlockState(pos.below()).getCollisionShape(level, pos.below()).isEmpty) return false
+        return isCollisionFreeAt(level, pos)
     }
 
-    private fun openTrapdoorOnPath(level: ServerLevel) {
+    private fun isCollisionFreeAt(level: Level, pos: BlockPos): Boolean {
+        val targetBounds = boundingBox.move(
+            pos.x + 0.5 - x,
+            pos.y.toDouble() - y,
+            pos.z + 0.5 - z
+        )
+        return level.noCollision(this, targetBounds)
+    }
+
+    private fun openFenceGateToward(level: ServerLevel, destination: BlockPos) {
+        val origin = blockPosition()
+        val dx = destination.x - origin.x
+        val dz = destination.z - origin.z
+        val lengthSquared = (dx * dx + dz * dz).toDouble()
+        if (lengthSquared == 0.0) return
+
+        var closestGate: BlockPos? = null
+        var closestProgress = Double.POSITIVE_INFINITY
+        for (x in maxOf(minOf(origin.x, destination.x), origin.x - FENCE_GATE_LOOKAHEAD)..
+            minOf(maxOf(origin.x, destination.x), origin.x + FENCE_GATE_LOOKAHEAD)
+        ) {
+            for (y in origin.y - 1..origin.y + 2) {
+                for (z in maxOf(minOf(origin.z, destination.z), origin.z - FENCE_GATE_LOOKAHEAD)..
+                    minOf(maxOf(origin.z, destination.z), origin.z + FENCE_GATE_LOOKAHEAD)
+                ) {
+                    val pos = BlockPos(x, y, z)
+                    val state = level.getBlockState(pos)
+                    if (state.block !is FenceGateBlock || state.getValue(FenceGateBlock.OPEN)) continue
+                    if (!isNearFenceGate(pos)) continue
+                    val offsetX = x - origin.x
+                    val offsetZ = z - origin.z
+                    val progress = (offsetX * dx + offsetZ * dz) / lengthSquared
+                    if (progress !in 0.0..1.0) continue
+                    val cross = offsetX * dz - offsetZ * dx
+                    if (cross * cross / lengthSquared > FENCE_GATE_PATH_TOLERANCE_SQUARED) continue
+                    if (progress < closestProgress) {
+                        closestProgress = progress
+                        closestGate = pos
+                    }
+                }
+            }
+        }
+        closestGate?.let { setFenceGateOpen(level, it, true) }
+    }
+
+    private fun openFenceGateOnPath(level: ServerLevel) {
         val path = navigation.path
         var target: BlockPos? = null
         if (path != null) {
             val start = path.nextNodeIndex
-            val end = minOf(path.nodeCount, start + TRAPDOOR_LOOKAHEAD)
+            val end = minOf(path.nodeCount, start + FENCE_GATE_LOOKAHEAD)
             for (index in start until end) {
                 val pos = path.getNodePos(index)
                 val state = level.getBlockState(pos)
-                if (state.block is TrapDoorBlock && !state.getValue(BlockStateProperties.OPEN)) {
+                if (state.block is FenceGateBlock) {
                     target = pos
                     break
                 }
             }
         }
 
-        val currentDoor = openedTrapdoor
-        if (currentDoor != null && currentDoor != target &&
-            boundingBox.inflate(TRAPDOOR_CLOSE_DISTANCE).contains(currentDoor.center)
+        val currentGate = openedFenceGate
+        if (currentGate != null && currentGate != target &&
+            boundingBox.inflate(FENCE_GATE_CLOSE_DISTANCE).contains(currentGate.center)
         ) {
-            target = currentDoor
+            target = currentGate
         }
-        if (currentDoor != null && currentDoor != target) {
-            val state = level.getBlockState(currentDoor)
-            if (state.block is TrapDoorBlock && state.getValue(BlockStateProperties.OPEN)) {
-                level.setBlock(currentDoor, state.setValue(BlockStateProperties.OPEN, false), 3)
+        if (currentGate != null && currentGate != target) {
+            val state = level.getBlockState(currentGate)
+            if (state.block is FenceGateBlock &&
+                state.getValue(FenceGateBlock.OPEN) &&
+                !state.getValue(FenceGateBlock.POWERED)
+            ) {
+                setFenceGateOpen(level, currentGate, false)
             }
-            openedTrapdoor = null
+            openedFenceGate = null
         }
         target?.let { pos ->
             val state = level.getBlockState(pos)
-            if (state.block is TrapDoorBlock && !state.getValue(BlockStateProperties.OPEN)) {
-                level.setBlock(pos, state.setValue(BlockStateProperties.OPEN, true), 3)
-                openedTrapdoor = pos
+            if (state.block is FenceGateBlock &&
+                !state.getValue(FenceGateBlock.OPEN) &&
+                isNearFenceGate(pos)
+            ) {
+                setFenceGateOpen(level, pos, true)
             }
         }
+    }
+
+    private fun isNearFenceGate(pos: BlockPos): Boolean {
+        val dx = x - (pos.x + 0.5)
+        val dz = z - (pos.z + 0.5)
+        return dx * dx + dz * dz <= FENCE_GATE_OPEN_DISTANCE_SQUARED
+    }
+
+    private fun setFenceGateOpen(level: ServerLevel, pos: BlockPos, open: Boolean) {
+        val state = level.getBlockState(pos)
+        if (state.block !is FenceGateBlock || state.getValue(FenceGateBlock.OPEN) == open) return
+        val updatedState = state.setValue(FenceGateBlock.OPEN, open)
+        if (!level.setBlock(pos, updatedState, Block.UPDATE_ALL)) return
+        val sound = if (open) SoundEvents.FENCE_GATE_OPEN else SoundEvents.FENCE_GATE_CLOSE
+        level.playSound(null, pos, sound, SoundSource.BLOCKS, 1.0f, 1.0f)
+        val gameEvent = if (open) GameEvent.BLOCK_OPEN else GameEvent.BLOCK_CLOSE
+        level.gameEvent(gameEvent, pos, GameEvent.Context.of(updatedState))
+        openedFenceGate = if (open) pos else null
     }
 
     private fun isInSwimmableFluid(): Boolean = isInWaterOrBubble
@@ -541,24 +992,38 @@ class WellAmphibian(type: EntityType<out WellAmphibian>, level: Level) : Axolotl
         private const val LAND_WANDER_RADIUS_SQUARED = 4L
         private const val WATER_WANDER_RADIUS_SQUARED = 16L
         private const val MAX_PATH_CANDIDATES = 64
-        private const val DESTINATION_ARRIVAL_DISTANCE_SQUARED = 2L
+        private const val DESTINATION_ARRIVAL_DISTANCE_SQUARED = 0L
         private const val DESTINATION_RETRY_TICKS = 20
-        private const val MEAL_STAY_TICKS = 1200
-        private const val MIN_STAY_TICKS = 600
-        private const val MAX_STAY_TICKS = 800
+        private const val PATH_TARGET_TIMEOUT_TICKS = 100
+        private const val FENCE_PATH_BLOCK_MALUS = -1.0f
+        private const val STUCK_MOVEMENT_TICKS = 40
+        private const val STUCK_DISTANCE_PROGRESS_SQUARED = 0.04
+        private const val STUCK_RECOVERY_TICKS = 120
+        private const val BLOCKED_TARGET_COOLDOWN_TICKS = 200
+        private const val BLOCKED_TARGET_RADIUS_SQUARED = 1L
+        private const val HOME_SEAT_HORIZONTAL_TOLERANCE = 0.15
+        private const val HOME_SEAT_VERTICAL_TOLERANCE = 0.08
+        private const val HOME_SEAT_SNAP_DISTANCE_SQUARED = 0.64
+        private const val HOME_SEAT_VERTICAL_SNAP_RANGE = 0.7
+        private const val BAIT_HOME_MIN_TICKS = 6000
+        private const val BAIT_HOME_MAX_TICKS = 12000
+        private const val HABITAT_MIN_TICKS = 100
+        private const val HABITAT_MAX_TICKS = 200
         private const val REST_MIN_TICKS = 100
         private const val REST_MAX_TICKS = 300
         private const val TURN_MIN_TICKS = 40
         private const val TURN_MAX_TICKS = 100
         private const val WANDER_MIN_TICKS = 80
         private const val WANDER_MAX_TICKS = 160
-        private const val WANDER_DELAY_MIN_TICKS = 20
-        private const val WANDER_DELAY_MAX_TICKS = 60
+        private const val PLAYER_SEARCH_RADIUS = 12.0
+        private const val FOLLOW_STOP_DISTANCE_SQUARED = 4.0
         private const val TURN_RATE = 2.5f
         private const val WATER_TRAVEL_SPEED = 1.0
         private const val LAND_TRAVEL_SPEED = 1.0
-        private const val TRAPDOOR_LOOKAHEAD = 4
-        private const val TRAPDOOR_CLOSE_DISTANCE = 1.5
+        private const val FENCE_GATE_LOOKAHEAD = 4
+        private const val FENCE_GATE_PATH_TOLERANCE_SQUARED = 1.0
+        private const val FENCE_GATE_OPEN_DISTANCE_SQUARED = 4.0
+        private const val FENCE_GATE_CLOSE_DISTANCE = 1.5
         private val HORIZONTAL_DIRECTIONS = listOf(
             Direction.NORTH,
             Direction.SOUTH,
